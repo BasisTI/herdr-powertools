@@ -61,7 +61,7 @@ Compare the owner's last requests with what came after, one by one: done, answer
 
 Say who tried the change in Herdr and on which system. That does not block a merge. Hold the ticked boxes against "How it was tested": a ticked "I tried the change in Herdr myself" beside "hands-on testing is outstanding" is a question for the contributor.
 
-For a pull request by Dependabot, read the release notes of what it updates. A higher `go` line in `go.mod` also changes the Go version that `docs/database-explorer.md` and `docs/screenshots/README.md` ask for.
+A pull request by Dependabot has no checklist, no CodeRabbit review and its own labels. Read the release notes of what it updates. A higher `go` line in `go.mod` also changes the Go version that `docs/database-explorer.md` and `docs/screenshots/README.md` ask for.
 
 Done when every number in the summary has one state and a reason of one line.
 

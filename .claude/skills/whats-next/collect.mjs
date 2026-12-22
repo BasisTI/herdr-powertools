@@ -71,7 +71,7 @@ const PULL_NUMBERS = `query($owner: String!, $repo: String!, $after: String) {
 const MERGED = `query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
     pullRequests(states: MERGED, first: 40, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      nodes { number title mergedAt body author { login } } } } }`;
+      nodes { number title mergedAt body author { login __typename } } } } }`;
 
 async function pages(query, field, where) {
   const nodes = [];
@@ -93,11 +93,12 @@ const lines = (text, pattern) => text.split(/\r?\n/).filter((line) => pattern.te
 const retakes = (body) => lines(visible(body), /\bretak/i)
   .filter((line) => !/(retaking[^:]*:\s*no\b|retaking\s*[-–—]\s*no\b|\bno (\w+ )?(screenshots?|pictures?)\b)/i.test(line));
 
-// What a person sees on GitHub: no HTML comments, no pictures, no prompts written for agents.
-function visible(text) {
+// What a person sees on GitHub: no HTML comments, no pictures, no prompts written for agents. GitHub
+// hides everything after a comment that never ends. `mark` leaves a note where text was taken out.
+function visible(text, mark = false) {
   return text
     .replace(/<!-- ai-agent-prompt:start -->[\s\S]*?<!-- ai-agent-prompt:end -->/g, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, (hidden) => (mark ? `[hidden comment, ${hidden.length} characters]` : ""))
     .replace(/<picture>[\s\S]*?<\/picture>/g, "")
     .replace(/<\/?(details|summary|dl|dd|br|sub|sup)\b[^>]*>/g, "")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
@@ -134,7 +135,7 @@ function moves(item, owner, now) {
   };
   const move = (at, actor, kind, text, extra = {}) => ({
     at, who: actor?.login ?? "ghost", role: role(actor), kind,
-    text: actor?.__typename === "Bot" ? short(text ?? "") : visible(text ?? ""), ...extra,
+    text: actor?.__typename === "Bot" ? short(text ?? "") : visible(text ?? "", true), ...extra,
   });
   const list = [move(item.createdAt, item.author, "opened", item.body)];
   for (const comment of item.comments.nodes) {
@@ -301,7 +302,8 @@ async function collect(file) {
     pull.rabbit = rabbit(pull);
     pull.labelNames = pull.labels.nodes.map((label) => label.name);
     pull.closes = pull.closingIssuesReferences.nodes.map((issue) => issue.number);
-    pull.mentionsOpen = mentions(`${pull.title}\n${pull.body}`)
+    // A bot's description copies release notes, whose numbers belong to other repositories.
+    pull.mentionsOpen = (pull.author?.__typename === "Bot" ? [] : mentions(`${pull.title}\n${pull.body}`))
       .filter((number) => openIssues.has(number) && !pull.closes.includes(number));
     pull.unticked = lines(visible(pull.body), /^\s*[-*] \[ \]/);
     pull.screenshots = retakes(pull.body);
@@ -363,7 +365,7 @@ async function collect(file) {
     .filter((pull) => now - Date.parse(pull.mergedAt) < 30 * DAY)
     .map((pull) => ({
       number: pull.number, title: pull.title, mergedAt: pull.mergedAt,
-      stillOpen: mentions(`${pull.title}\n${pull.body}`).filter((number) => openIssues.has(number)),
+      stillOpen: (pull.author?.__typename === "Bot" ? [] : mentions(`${pull.title}\n${pull.body}`)).filter((number) => openIssues.has(number)),
       screenshots: pull.mergedAt > new Date(retaken).toISOString()
         ? retakes(pull.body)
         : [],
