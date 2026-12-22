@@ -899,7 +899,7 @@ export function importedViews(data, quotas, prefs, now, snapshotAt = now) {
   }
   const views = {};
   // Keep hidden views so that showing a subscription requires no rescan.
-  for (const q of subscriptionReadings(native, quotas, { ...prefs, hidden: {} }, now, true)) {
+  for (const q of subscriptionReadings(native, quotas, { ...prefs, showHidden: true }, now, true)) {
     if (!q.source) continue;
     const split = QUOTA_AGENT_IDS.includes(q.id);
     const rows = split && Array.isArray(data.rows) ? data.rows : [];

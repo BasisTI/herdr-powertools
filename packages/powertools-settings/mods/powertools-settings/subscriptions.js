@@ -1,5 +1,5 @@
-// A subscription can be reported by several apps. Keep every file source independent
-// until the owner explicitly links it. Never add account percentages together.
+// A subscription can be reported by several apps. A source joins another only by the owner's
+// link or by the same account digest (`acct`), never by a guess. Never add account percentages together.
 import { agentOn, CODEX_QUOTA_NETWORK, AGY_QUOTA_NETWORK, COPILOT_QUOTA_NETWORK, agentOf, QUOTA_AGENTS } from "./usage-agents.js";
 import { readSchedule } from "./forecast-schedule.js";
 import { project, machine } from "./alias.js";
@@ -68,11 +68,82 @@ export function linkTargets(q, quotas, links) {
   for (const other of quotas) {
     const id = quotaId(other);
     if (isCodexCli(id)) continue; // Link from a CLI to a stable file or the built-in row.
-    const outgoing = links[id];
+    // A self-link only keeps a source out of the automatic merge: it can still receive links.
+    const outgoing = links[id] === id ? undefined : links[id];
     if (other.provider === q.provider && id !== quotaId(q) &&
         !(native && outgoing === q.provider) && !present.has(outgoing)) targets.push(id);
   }
   return targets;
+}
+
+// The group of every source (quotaId → { id, how }), in the owner's order: a link that still
+// resolves wins ("link"), and a self-link keeps the source on its own ("self"). Else a source
+// with an account digest joins a group known to read that account ("auto"): the built-in row of
+// its provider first, then a linked destination. A group knows the accounts of its own reading
+// and of every source the owner linked into it, so a built-in row with no account of its own
+// (Codex without session files) is still known through a linked source that names one. Else the
+// sources of a provider sharing an account form a group under the smallest id. A hidden source
+// takes no part in the automatic merge, as a source or as a destination. Different accounts never
+// merge by themselves. A member of a group that itself joined another goes with it.
+const OWN_ROWS = ["claude", "codex"];
+const hasAcct = q => typeof q?.acct === "string" && q.acct !== "";
+const hasReading = r => r?.week?.pct != null || r?.fiveHour?.pct != null || r?.pct != null;
+export function sourceGroups(native, quotas, prefs = {}) {
+  const { links = {}, hidden = {} } = prefs;
+  const groups = new Map(), heads = new Map(), pooled = [], known = new Map();
+  const know = (id, q) => { if (hasAcct(q)) known.set(q.provider + ":" + q.acct, [...(known.get(q.provider + ":" + q.acct) ?? []), id]); };
+  for (const p of OWN_ROWS) if (hasAcct(native?.[p])) know(p, { provider: p, acct: native[p].acct });
+  const rest = [];
+  for (const q of quotas) {
+    const key = quotaId(q), dest = links[key];
+    if (dest === key) groups.set(key, { id: key, how: "self" });
+    else if (dest && linkTargets(q, quotas, links).includes(dest)) {
+      groups.set(key, { id: dest, how: "link" });
+      know(dest, q);
+      const target = quotas.find(r => quotaId(r) === dest);
+      if (target) know(dest, target);
+    } else rest.push(q);
+  }
+  // A built-in row with no reading, no account and nothing linked into it is the subscription of
+  // its provider's sources when they all name one account: Codex used only through other apps
+  // (no session files) is still Codex, with its place, projects and name. Two accounts: neither.
+  for (const p of OWN_ROWS) {
+    const own = native?.[p];
+    if (hasReading(own) || hasAcct(own) || [...groups.values()].some(g => g.id === p)) continue;
+    const accts = new Set(rest.filter(q => q.provider === p && hasAcct(q) && hidden[quotaId(q)] !== true).map(q => q.acct));
+    if (accts.size === 1) know(p, { provider: p, acct: [...accts][0] });
+  }
+  // A built-in row before a file destination; among those, the smallest id.
+  const rank = id => [OWN_ROWS.includes(id) ? 0 : 1, id];
+  const first = ids => [...ids].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0); })[0];
+  for (const q of rest) {
+    const key = quotaId(q);
+    const holder = hasAcct(q) ? (known.get(q.provider + ":" + q.acct) ?? []).filter(id => hidden[id] !== true) : [];
+    if (!hasAcct(q) || hidden[key] === true) groups.set(key, { id: key, how: null });
+    else if (holder.length) {
+      const id = first(holder);
+      groups.set(key, { id, how: id === key ? null : "auto" });
+    }
+    else {
+      const account = q.provider + ":" + q.acct;
+      if (!heads.has(account) || key < heads.get(account)) heads.set(account, key);
+      pooled.push([key, account]);
+    }
+  }
+  for (const [key, account] of pooled) {
+    const head = heads.get(account);
+    groups.set(key, { id: head, how: head === key ? null : "auto" });
+  }
+  // A member of a source that joined another group goes with it, to the group that holds it last.
+  for (const [key, g] of groups) {
+    let id = g.id;
+    for (const seen = new Set([key]); groups.get(id) && groups.get(id).id !== id && !seen.has(id);) {
+      seen.add(id);
+      id = groups.get(id).id;
+    }
+    if (id !== g.id) groups.set(key, { ...g, id });
+  }
+  return groups;
 }
 
 // A linked source reports the built-in reading's own account, so the two are one window's
@@ -117,9 +188,9 @@ export function copilotReadings(cache, online, prefs, now) {
   if (prefs?.copilotOnline) for (const q of online ?? []) {
     const id = cliId(q);
     if (target && prefs.links?.[id] === target) linked.push(q);
-    else if (!prefs.hidden?.[id]) out.push({ ...q, id, name: subscriptionName(id, prefs.masked), source: "CLI" });
+    else if (prefs.showHidden || !prefs.hidden?.[id]) out.push({ ...q, id, name: subscriptionName(id, prefs.masked), source: "CLI" });
   }
-  if (prefs?.hidden?.copilot) return out;
+  if (!prefs?.showHidden && prefs?.hidden?.copilot) return out;
   if (!linked.length) {
     if (cache) out.unshift({ ...cache, id: "copilot", name: "Copilot" });
     return out;
@@ -221,29 +292,29 @@ export function codexFiveHour(windows, now) {
   return five.find(x => x.resets > now) ?? five[0];
 }
 
-// Both views pass built-in readings keyed by id, before linking. Native Copilot
+// Both views pass built-in readings keyed by id, before linking, with their `acct` when known. Native Copilot
 // keeps its monthly and Free plan representation. Other windows use pct/resets.
+// `prefs.showHidden`: list hidden subscriptions too. Grouping still honours hidden sources.
 export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date.now(), withFallbacks = false) {
-  const { hidden = {}, links = {}, masked = false } = prefs;
+  const { hidden = {}, masked = false } = prefs;
   const groups = new Map();
   for (const { id } of QUOTA_AGENTS) {
     const r = native[id];
     if (!r) continue;
     if (id !== "agy") groups.set(id, [r]);
-    else if (prefs.online && !hidden.agy) {
+    else if (prefs.online && (prefs.showHidden || !hidden.agy)) {
       for (const [key, reading] of visibleAgy(r)) groups.set(`agy:${key}`, [reading]);
     }
   }
+  const of = sourceGroups(native, quotas, prefs);
   for (const q of quotas) {
-    const key = quotaId(q);
-    const dest = links[key];
-    const id = dest && linkTargets(q, quotas, links).includes(dest) ? dest : key;
+    const id = of.get(quotaId(q)).id;
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(q);
   }
   const out = [];
   for (const [id, rows] of groups) {
-    if (hidden[id] === true) continue;
+    if (!prefs.showHidden && hidden[id] === true) continue;
     const name = id.startsWith("agy:") ? rows[0].label : subscriptionName(id, masked);
     if (rows.length === 1 && !rows[0].source) {
       out.push({ ...rows[0], id, name });
@@ -301,20 +372,26 @@ export function subscriptionReadings(native, quotas = [], prefs = {}, now = Date
   return out;
 }
 
+const codexShorts = codex => codex?.shorts ?? (codex?.short ? [codex.short] : []);
+
+// The built-in readings keyed by id, as both views group them (sourceGroups()).
+export function pollNative(claude, codex, now, copilot, agy) {
+  const weekly = (r) => r && { at: r.at, shortAt: r.shortAt, week: r.resets ? r : null, fiveHour: r.fiveHour, acct: r.acct };
+  const five = codexFiveHour(codexShorts(codex), now);
+  return {
+    claude: weekly(claude), copilot, agy,
+    codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at, acct: codex.acct },
+  };
+}
+
 // Readings shared by the widget and the settings panel. Keep forecasts and
 // chart calculations out of the settings package.
 export function pollReadings(claude, codex, now, copilot, agy, quotas, prefs, online) {
   const fiveHours = 300 * 60_000;
-  const weekly = (r) => r && { at: r.at, shortAt: r.shortAt, week: r.resets ? r : null, fiveHour: r.fiveHour };
-  const shorts = codex?.shorts ?? (codex?.short ? [codex.short] : []);
-  const five = codexFiveHour(shorts, now);
-  const native = {
-    claude: weekly(claude), copilot, agy,
-    codex: codex && { at: codex.week?.at ?? codex.at, week: codex.week, fiveHour: five, shortAt: five?.at ?? codex.at },
-  };
+  const native = pollNative(claude, codex, now, copilot, agy);
   const rows = subscriptionReadings(native, [...quotas, ...(prefs?.codexSources ?? [])], prefs, now);
   const x = rows.find(row => row.id === "codex");
-  if (x) x.shorts = shorts.filter(s => s.windowMs !== fiveHours);
+  if (x) x.shorts = codexShorts(codex).filter(s => s.windowMs !== fiveHours);
   if (online.length && prefs?.copilotOnline) {
     const index = rows.findIndex(row => row.id === "copilot");
     const accounts = copilotReadings(copilot, online, prefs, now).map(q => ({ ...q, monthly: true }));
@@ -357,6 +434,14 @@ export function settingsSources(shared) {
   if (poll.quotasAt > (limits.quotasAt ?? limits.at ?? 0)) {
     limits.quotasAt = poll.quotasAt;
     limits.quotas = poll.quotas;
+  }
+  // The sidebar's poll knows Claude's account without a dashboard: a stand-in row with only
+  // the account, so Settings groups sources as the sidebar does. The collected reading of another
+  // account is never given this one: the stand-in replaces it.
+  if (poll.acctAt > (limits.at ?? 0)) {
+    const acct = poll.claudeAcct ?? undefined;
+    if (!acct) limits.claude = limits.claude && { ...limits.claude, acct };
+    else if (limits.claude?.acct !== acct) limits.claude = { acct };
   }
   const scanAt = limits.scanAt ?? limits.at ?? 0;
   if (poll.cacheAt > (limits.cacheAt ?? scanAt)) {
