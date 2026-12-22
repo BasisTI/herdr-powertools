@@ -14,8 +14,8 @@
 // online Codex, Agy or Copilot quota commands to the five-minute poll.
 //
 // Readings carry their account digest (`acct`) for subscriptions.js to merge same-account
-// sources. Claude's comes with the limits step. The limits step reads no Codex: its account is
-// the last collection's (the dashboard's publication, else its snapshot).
+// sources. Claude's comes with the limits step. For Codex that step gives only the login and since
+// when a session reading is its (`codexLogin`). The dialog's reading has the collection's own.
 //
 // Each subscription has a row for its most urgent window. The shared footer previews the
 // hovered row. The rail keeps every icon and percentage, with the full reading on hover.
