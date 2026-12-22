@@ -31,6 +31,9 @@ const KINDS = ["merge", "review", "reply", "remind", "resolve", "label", "close"
 const FINDINGS = ["real", "wrong", "fixed", "asked"];
 // A merge can settle a question without naming the issue, so no verdict is used for longer than this.
 const MAX_DAYS = 14;
+// How long to wait for a review CodeRabbit is still writing, and how often to look. Most take under 10 minutes.
+const REVIEW_WAIT = 20 * 60000;
+const REVIEW_POLL = 30000;
 // How much one agent reads: the characters of the threads, and 20 for each changed line.
 const JOB_SIZE = 60000;
 
@@ -215,6 +218,7 @@ function turn(item, owner, now) {
     quietDays: Math.floor((now - Date.parse(last.at)) / DAY),
     // The owner's messages nobody answered. The first is the request, the rest are reminders.
     unanswered: item.author?.login === owner && !theirs ? 0 : answers.length,
+    authorLast: people.findLast((move) => move.role === "author")?.at ?? "",
     ownerSaid: said,
     lastPush: people.findLast(pushed)?.at ?? null,
     pushedSince: people.filter((move) => pushed(move) && move.role !== "owner" && move.at > (said ?? "")).length,
@@ -225,9 +229,13 @@ function turn(item, owner, now) {
 // People can register a name that starts like the bot's, or name a check after it.
 const isRabbit = (actor) => actor?.__typename === "Bot" && actor.login === "coderabbitai";
 const isRabbitCheck = (entry) => entry.checkSuite?.app?.slug === "coderabbitai" || isRabbit(entry.creator);
+const rabbitCheck = (pull) => {
+  const check = (pull.statusCheckRollup?.contexts.nodes ?? []).find(isRabbitCheck);
+  return check ? check.conclusion || check.state || check.status : "none";
+};
+const isReviewing = (pull) => ["PENDING", "QUEUED", "IN_PROGRESS"].includes(rabbitCheck(pull));
 
 function rabbit(pull) {
-  const check = (pull.statusCheckRollup?.contexts.nodes ?? []).find(isRabbitCheck);
   const summary = pull.comments.nodes.filter((comment) => isRabbit(comment.author))
     .map((comment) => comment.body).join("\n");
   // Its reviews name a commit too, but a mere reply in a thread counts as a review of the latest one.
@@ -235,7 +243,8 @@ function rabbit(pull) {
     .map((match) => match[1]));
   const covered = marks.length === 1 ? marks[0] : null;
   return {
-    check: check ? check.conclusion || check.state || check.status : "none",
+    check: rabbitCheck(pull),
+    reviewing: isReviewing(pull),
     covered,
     coversHead: covered === pull.headRefOid,
     paused: /review paused by coderabbit\.ai/.test(summary),
@@ -247,6 +256,7 @@ function rabbit(pull) {
           id: thread.id, path: thread.path, line: thread.line, outdated: thread.isOutdated,
           by: thread.comments.nodes[0]?.author?.login ?? "ghost",
           lastBy: thread.comments.nodes.at(-1)?.author?.login ?? "ghost",
+          lastAt: thread.comments.nodes.at(-1)?.createdAt ?? "",
           title: (text.split("\n").find((line) => /^\*\*[^*]+\*\*$/.test(line.trim())) ?? text.split("\n")[0]).slice(0, 140),
         };
       }),
@@ -289,6 +299,20 @@ async function readPull(where, number) {
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   return pull;
+}
+
+// Every open pull request, once CodeRabbit is done with it: its findings can change the whole verdict.
+async function readPulls(where) {
+  const numbers = await pages(PULL_NUMBERS, "pullRequests", where);
+  const pulls = await Promise.all(numbers.map(({ number }) => readPull(where, number)));
+  const end = Date.now() + REVIEW_WAIT;
+  for (;;) {
+    const busy = pulls.filter(isReviewing);
+    if (!busy.length || Date.now() > end) return pulls;
+    console.error(`CodeRabbit is reviewing ${busy.map((pull) => `#${pull.number}`).join(", ")}, waiting for its outcome`);
+    await new Promise((resolve) => setTimeout(resolve, REVIEW_POLL));
+    for (const pull of busy) pulls[pulls.indexOf(pull)] = await readPull(where, pull.number);
+  }
 }
 
 const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
@@ -335,8 +359,8 @@ const isOpen = (data, number) => [...data.pulls, ...data.issues].some((item) => 
 function due(item, kept, data) {
   if (item.labelNames.includes("blocked: upstream")) return null;
   if (!kept) return { why: "new" };
-  if (kept.rules !== data.rules) return { why: "the rules in judge.md changed" };
-  if (Date.parse(data.at) - Date.parse(kept.at) > MAX_DAYS * DAY) return { why: `the last verdict is older than ${MAX_DAYS} days` };
+  if (kept.rules !== data.rules) return { why: "the rules in judge.md changed", again: true };
+  if (Date.parse(data.at) - Date.parse(kept.at) > MAX_DAYS * DAY) return { why: `the last verdict is older than ${MAX_DAYS} days`, again: true };
   const changed = Object.keys(item.parts).filter((part) => item.parts[part] !== kept.parts[part]);
   for (const [number, open] of Object.entries(kept.rests)) {
     if (isOpen(data, Number(number)) !== open) changed.push(`#${number} was ${open ? "closed or merged" : "opened again"}`);
@@ -373,16 +397,21 @@ async function collect(file) {
   const slug = JSON.parse(await run("gh", ["repo", "view", "--json", "nameWithOwner"])).nameWithOwner;
   const [owner, repo] = slug.split("/");
   const where = { owner, repo };
+  // Every action and every draft of this skill is the owner's.
+  const login = await run("gh", ["api", "user", "--jq", ".login"]);
+  if (login !== owner) {
+    console.error(`This skill is for the owner of ${slug}. gh is signed in as ${login}.`);
+    process.exit(1);
+  }
+  const pulls = await readPulls(where);
   const now = Date.now();
 
-  const [numbers, issues, merged, state, retaken] = await Promise.all([
-    pages(PULL_NUMBERS, "pullRequests", where),
+  const [issues, merged, state, retaken] = await Promise.all([
     pages(ISSUES, "issues", where),
     graphql(MERGED, where).then((answer) => answer.pullRequests.nodes),
     health(slug),
     run("git", ["log", "-1", "--format=%cI", "origin/main", "--", "docs/images"]),
   ]);
-  const pulls = await Promise.all(numbers.map(({ number }) => readPull(where, number)));
   const openIssues = new Set(issues.map((issue) => issue.number));
   const cut = [];
 
@@ -514,7 +543,8 @@ function pullLines(pull) {
   out.push(`  CodeRabbit: check ${review.check}, latest commit ${review.coversHead ? "reviewed" : `NOT shown as reviewed (covers ${review.covered?.slice(0, 7) ?? "nothing"})`}`
     + `${review.paused ? ", reviews PAUSED" : ""}, ${review.open.length} open thread(s)`);
   for (const thread of review.open) {
-    out.push(`    - ${name(thread.path)}:${thread.line ?? "?"}${thread.outdated ? " (outdated)" : ""}, by ${thread.by}, last reply ${thread.lastBy}: | ${thread.title}`);
+    out.push(`    - ${name(thread.path)}:${thread.line ?? "?"}${thread.outdated ? " (outdated)" : ""}, by ${thread.by}, last reply ${thread.lastBy}`
+      + `${thread.lastAt > pull.turn.authorLast ?", NEW since the contributor's last move" : ""}: | ${thread.title}`);
     out.push(`      thread ${thread.id}`);
   }
   if (!TITLE.test(pull.title)) out.push("  title: not a Conventional Commit");
@@ -583,6 +613,16 @@ const against = (pull) => [
   pull.author?.__typename !== "Bot" && !pull.rabbit.coversHead && "CodeRabbit has not reviewed the latest commit",
 ].filter(Boolean);
 
+// Why the owner has nothing to write yet, or null. A review asked of CodeRabbit is no comment to a person.
+function hush(item, state, text) {
+  if (/^@coderabbitai (review|resume)$/.test(text.trim())) return null;
+  if (state === "Contributor's turn") return "it is the contributor's turn";
+  // Whoever waits for another item can't see that the wait is over.
+  if (item.labelNames.includes("blocked: internal")) return null;
+  if (!item.turn.ownersTurn) return "the owner spoke last";
+  return item.rabbit?.reviewing ? "CodeRabbit is still reviewing" : null;
+}
+
 // What is wrong with a verdict an agent wrote.
 function faults(verdict, data) {
   const item = [...data.pulls, ...data.issues].find((entry) => entry.number === verdict?.number);
@@ -612,6 +652,8 @@ function faults(verdict, data) {
       : action.target !== `#${item.number}` && !(action.kind === "reply" && threads.includes(action.target))) {
       // The facts are checked for this item only, so an action can't reach another one.
       list.push(`${action.kind} can't target ${action.target}: it is not #${item.number} or one of its open threads`);
+    } else if (action.kind === "reply" && hush(item, state, action.text)) {
+      list.push(`no comment now: ${hush(item, state, action.text)}. What you found stays in \`reason\` and \`findings\``);
     }
   }
   if (state === "Ready to merge" || actions.some((action) => action?.kind === "merge")) {
@@ -626,6 +668,7 @@ function verdictLines({ state, reason, tried, findings, actions }) {
   const counts = FINDINGS.map((verdict) => [findings.filter((entry) => entry.verdict === verdict).length, verdict])
     .filter(([count]) => count).map(([count, verdict]) => `${count} ${verdict}`);
   if (counts.length) out.push(`  findings: ${counts.join(", ")}`);
+  for (const { thread, why } of findings.filter((entry) => entry.verdict === "real")) out.push(one(`  real, ${thread}:`), ...quoted(why));
   for (const action of actions) out.push(`  action, ${action.kind} ${name(action.target)}:`, ...quoted(action.text));
   return out;
 }
@@ -690,15 +733,15 @@ function show(data, number) {
   const cut = data.cut.filter((line) => line.startsWith(`#${number}:`));
   if (cut.length) out.push("", "INCOMPLETE, read the rest on GitHub", ...cut.map((line) => one(`  ${line}`)));
   if (item.due?.again) {
-    out.push("", one(`LAST VERDICT, ${item.last.at}. Since then ${item.due.why}`), ...verdictLines(item.last.verdict).map(one));
-    for (const { thread, verdict, why } of item.last.verdict.findings) out.push(one(`  finding ${thread}: ${verdict}`), ...quoted(why));
+    out.push("", one(`LAST VERDICT, ${item.last.at}. Judged again: ${item.due.why}`), ...verdictLines(item.last.verdict).map(one));
+    for (const { thread, verdict, why } of item.last.verdict.findings.filter((entry) => entry.verdict !== "real")) out.push(one(`  finding ${thread}: ${verdict}`), ...quoted(why));
   }
   out.push("", `The verdict goes to ${join(verdictsOf(resolve(file)), `${number}.json`)}`);
   return out.join("\n");
 }
 
 const [file, command, number] = process.argv.slice(2);
-if (!file || (command && command !== "verdicts" && (command !== "show" || !Number(number)))) {
+if (!file || file.startsWith("-") || (command && command !== "verdicts" && (command !== "show" || !Number(number)))) {
   console.error("Usage: node collect.mjs <file.json> [show <number> | verdicts]");
   process.exit(2);
 }
