@@ -2,7 +2,6 @@
 # .github/workflows/ and the Go modules of the database helper. All updates of one kind come in one
 # pull request. A version must be a week old first, so a harmful release has time to be found.
 # The Pillow version in checks.yml is not covered: it changes by hand, with the gallery files.
-# `labels: []` keeps Dependabot from adding labels of its own to the repository.
 
 version: 2
 updates:
@@ -17,7 +16,6 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "ci(repo)"
-    labels: []
 
   - package-ecosystem: "gomod"
     directory: "/packages/database-explorer/helper"
@@ -30,4 +28,3 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "build(database-explorer)"
-    labels: []
