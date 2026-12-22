@@ -27,8 +27,9 @@ const SENSITIVE = [
 
 // The order of the report.
 const STATES = ["Ready to merge", "Owner's turn", "Contributor's turn", "Waits on another item", "Free to take", "Owner's plan"];
-const KINDS = ["merge", "review", "reply", "remind", "resolve", "label", "close", "edit"];
-const FINDINGS = ["real", "wrong", "fixed", "asked"];
+// The main session writes the reminders, so no verdict holds one.
+const KINDS = ["approve", "merge", "review", "reply", "resolve", "label", "close", "edit"];
+const FINDINGS = ["real", "small", "wrong", "fixed", "asked"];
 // A merge can settle a question without naming the issue, so no verdict is used for longer than this.
 const MAX_DAYS = 14;
 // How long to wait for a review CodeRabbit is still writing, and how often to look. Most take under 10 minutes.
@@ -65,7 +66,8 @@ const PULL = `query($owner: String!, $repo: String!, $number: Int!) {
     comments(last: 100) { totalCount nodes { ${COMMENT} } }
     reviews(last: 100) { totalCount nodes { author { login __typename } submittedAt state body commit { oid } } }
     reviewThreads(first: 100) { totalCount nodes { id isResolved isOutdated path line
-      comments(first: 50) { nodes { ${COMMENT} } } } }
+      comments(first: 50) { nodes { ${COMMENT} state } } } }
+    reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
     statusCheckRollup { contexts(first: 100) { nodes { __typename
       ... on CheckRun { name status conclusion checkSuite { app { slug } } }
       ... on StatusContext { context state creator { login __typename } } } } }
@@ -123,9 +125,12 @@ function visible(text, mark = false) {
     .trim();
 }
 
-// A bot's comment without its markup and the sections nobody acts on.
+// The working notes CodeRabbit folds away above its answer. They hold "---" lines of their own.
+const NOTES = /<details>\s*<summary>[^<]*(?:Analysis chain|Learnings used)[^<]*<\/summary>[\s\S]*?<\/details>/g;
+
+// A bot's comment without its markup, its folded notes and the sections nobody acts on.
 function short(raw) {
-  const text = visible(raw).replace(/<[^>\n]+>/g, "").replace(/&nbsp;/g, " ");
+  const text = visible(raw.replace(NOTES, "")).replace(/<[^>\n]+>/g, "").replace(/&nbsp;/g, " ");
   const end = text.search(/^(Security review details|Walkthrough|Finishing Touches|---|\s*Prompt to fix all issues|\s*Review info)\s*$/m);
   return (end < 0 ? text : text.slice(0, end)).replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
 }
@@ -202,12 +207,16 @@ function saw(pull, owner, words) {
   return hashes.some((hash) => pull.headRefOid.startsWith(hash)) ? "NOT SHOWN, a message names only its short hash" : "NOT SHOWN";
 }
 
+const pushed = (move) => /^(commit|force-push) /.test(move.kind);
+// What people did. The owner's command to CodeRabbit is no word to a person.
+const byPeople = (item) => item.moves.filter((move) => move.role !== "bot"
+  && !(move.role === "owner" && /^(comment|reply)$/.test(move.kind) && /^@coderabbitai\b/.test(move.text.trim())));
+
 function turn(item, owner, now) {
-  const people = item.moves.filter((move) => move.role !== "bot");
+  const people = byPeople(item);
   const mine = people.findLast((move) => move.role === "owner");
   const theirs = people.findLast((move) => move.role !== "owner");
   const last = people.at(-1);
-  const pushed = (move) => /^(commit|force-push) /.test(move.kind);
   const words = people.filter((move) => move.role === "owner" && !pushed(move));
   const answers = words.filter((move) => move.at > (theirs?.at ?? ""));
   const said = words.at(-1)?.at ?? null;
@@ -216,7 +225,7 @@ function turn(item, owner, now) {
     lastKind: last.kind,
     ownersTurn: !mine || (theirs != null && theirs.at > mine.at),
     quietDays: Math.floor((now - Date.parse(last.at)) / DAY),
-    // The owner's messages nobody answered. The first is the request, the rest are reminders.
+    // The owner's messages nobody answered: requests, replies in threads and reminders.
     unanswered: item.author?.login === owner && !theirs ? 0 : answers.length,
     authorLast: people.findLast((move) => move.role === "author")?.at ?? "",
     ownerSaid: said,
@@ -298,6 +307,16 @@ async function readPull(where, number) {
     if (pull.mergeable !== "UNKNOWN") break;
     await new Promise((resolve) => setTimeout(resolve, 3000));
   }
+  return submitted(pull);
+}
+
+// What the owner wrote in a review they have not submitted yet is there for them alone.
+function submitted(pull) {
+  const sent = (entry) => entry.state !== "PENDING";
+  pull.unsent = !pull.reviews.nodes.every(sent);
+  pull.reviews.nodes = pull.reviews.nodes.filter(sent);
+  for (const thread of pull.reviewThreads.nodes) thread.comments.nodes = thread.comments.nodes.filter(sent);
+  pull.reviewThreads.nodes = pull.reviewThreads.nodes.filter((thread) => thread.comments.nodes.length);
   return pull;
 }
 
@@ -329,7 +348,7 @@ function parts(item) {
   };
   if (item.headRefOid) {
     facts.commits = [item.headRefOid, item.isDraft];
-    facts.reviews = [item.reviewDecision, item.reviews.totalCount, item.reviewThreads.totalCount,
+    facts.reviews = [item.reviewDecision, item.asked, item.reviews.totalCount, item.reviewThreads.totalCount,
       item.reviews.nodes.map((review) => [review.author?.login, review.submittedAt, review.state, text(review.author, review.body)]),
       item.reviewThreads.nodes.map((thread) => [thread.id, thread.isResolved, thread.isOutdated, thread.comments.nodes.map(said)])];
     facts.checks = [item.checks, item.rabbit.check, item.rabbit.covered, item.rabbit.paused];
@@ -353,17 +372,26 @@ function readKept(path) {
 
 const verdictsOf = (file) => `${file}.verdicts`;
 const isOpen = (data, number) => [...data.pulls, ...data.issues].some((item) => item.number === number);
+// An item that waits on Herdr is not judged, until somebody writes on it after the owner.
+const parked = (item) => item.labelNames.includes("blocked: upstream") && !item.turn.ownersTurn;
+// What a verdict rests on in another item: false when that is not open, else a mark of what people
+// said there. Its commits and its bots are left out, or every push would wake all the others.
+function restOf(data, number) {
+  const item = [...data.pulls, ...data.issues].find((entry) => entry.number === number);
+  return item ? hash(byPeople(item).filter((move) => !pushed(move)).map(({ at, who, kind, text }) => [at, who, kind, text])) : false;
+}
 
 // Why an item has to be judged, or null when its kept verdict still holds. `again` says that the
 // old verdict is worth reading first.
 function due(item, kept, data) {
-  if (item.labelNames.includes("blocked: upstream")) return null;
+  if (parked(item)) return null;
   if (!kept) return { why: "new" };
   if (kept.rules !== data.rules) return { why: "the rules in judge.md changed", again: true };
   if (Date.parse(data.at) - Date.parse(kept.at) > MAX_DAYS * DAY) return { why: `the last verdict is older than ${MAX_DAYS} days`, again: true };
   const changed = Object.keys(item.parts).filter((part) => item.parts[part] !== kept.parts[part]);
-  for (const [number, open] of Object.entries(kept.rests)) {
-    if (isOpen(data, Number(number)) !== open) changed.push(`#${number} was ${open ? "closed or merged" : "opened again"}`);
+  for (const [number, was] of Object.entries(kept.rests)) {
+    const is = restOf(data, Number(number));
+    if (is !== was) changed.push(`#${number} ${!is ? "was closed or merged" : was ? "has new messages" : "was opened again"}`);
   }
   return changed.length ? { why: `changed: ${changed.join(", ")}`, again: true } : null;
 }
@@ -406,7 +434,9 @@ async function collect(file) {
   const pulls = await readPulls(where);
   const now = Date.now();
 
-  const [issues, merged, state, retaken] = await Promise.all([
+  const [waiting, issues, merged, state, retaken] = await Promise.all([
+    // GitHub starts no check for a new contributor before the owner approves the run.
+    run("gh", ["run", "list", "--status", "action_required", "--limit", "100", "--json", "headSha,url"]).then(JSON.parse),
     pages(ISSUES, "issues", where),
     graphql(MERGED, where).then((answer) => answer.pullRequests.nodes),
     health(slug),
@@ -435,7 +465,9 @@ async function collect(file) {
     pull.checks = {
       ran: checks.length,
       bad: checks.filter((entry) => !["SUCCESS", "NEUTRAL"].includes(entry.result)),
+      waiting: waiting.filter((entry) => entry.headSha === pull.headRefOid).map((entry) => entry.url),
     };
+    pull.asked = pull.reviewRequests.nodes.some((request) => request.requestedReviewer?.login === owner);
     pull.sensitive = pull.files.nodes.map((entry) => entry.path)
       .filter((path) => SENSITIVE.some((pattern) => pattern.test(path)));
     pull.binary = pull.files.nodes
@@ -538,6 +570,9 @@ function pullLines(pull) {
   const { ownerSaid, lastPush, pushedSince, ownerSaw } = pull.turn;
   out.push(`  owner's last message: ${ownerSaid ?? "none"}, last push: ${lastPush ?? "unknown"} or later, pushes after the message: at least ${pushedSince}`);
   out.push(`  owner saw the latest commit: ${ownerSaw}`);
+  if (pull.asked) out.push("  somebody ASKED THE OWNER FOR A REVIEW with GitHub's button");
+  if (pull.unsent) out.push("  the owner has a review on GitHub that is NOT SUBMITTED: nobody else can read it");
+  for (const url of pull.checks.waiting) out.push(`  a run WAITS FOR THE OWNER'S APPROVAL: ${url}`);
   out.push(`  merge: ${pull.mergeable}, review: ${pull.reviewDecision || "none"}, checks: `
     + (pull.checks.ran ? pull.checks.bad.map((entry) => `${name(entry.name)} ${entry.result}`).join(", ") || `all ${pull.checks.ran} passed` : "NONE RAN"));
   out.push(`  CodeRabbit: check ${review.check}, latest commit ${review.coversHead ? "reviewed" : `NOT shown as reviewed (covers ${review.covered?.slice(0, 7) ?? "nothing"})`}`
@@ -606,12 +641,16 @@ const against = (pull) => [
   pull.isDraft && "it is a draft",
   pull.mergeable !== "MERGEABLE" && `merge is ${pull.mergeable}`,
   !pull.checks.ran && "no check ran",
+  pull.checks.waiting.length && "a run waits for the owner's approval",
   pull.checks.bad.length && `${pull.checks.bad.length} check(s) did not pass`,
-  !TITLE.test(pull.title) && "the title is not a Conventional Commit",
   pull.turn.ownerSaw.startsWith("NOT SHOWN") && "nothing shows that the owner saw the latest commit",
-  pull.unticked.some((line) => /reviewed and understand/.test(line)) && "the box about reviewing all changes is not ticked",
-  pull.author?.__typename !== "Bot" && !pull.rabbit.coversHead && "CodeRabbit has not reviewed the latest commit",
 ].filter(Boolean);
+
+// What the owner should know before a merge, and what does not stop it.
+const warnings = (pull) => (pull.author?.__typename === "Bot" ? [] : [
+  !lines(visible(pull.body), /^\s*[-*] \[x\].*reviewed and understand/i).length && "the box about reviewing all changes is not ticked",
+  !pull.rabbit.coversHead && "CodeRabbit has not reviewed the latest commit",
+].filter(Boolean));
 
 // Why the owner has nothing to write yet, or null. A review asked of CodeRabbit is no comment to a person.
 function hush(item, state, text) {
@@ -654,10 +693,27 @@ function faults(verdict, data) {
       list.push(`${action.kind} can't target ${action.target}: it is not #${item.number} or one of its open threads`);
     } else if (action.kind === "reply" && hush(item, state, action.text)) {
       list.push(`no comment now: ${hush(item, state, action.text)}. What you found stays in \`reason\` and \`findings\``);
+    } else if (action.kind === "approve" && !item.checks?.waiting.length) {
+      list.push("no run waits for the owner's approval");
+    } else if (action.kind === "merge" && !TITLE.test(action.text)) {
+      list.push("the first line of the commit message is not a Conventional Commit");
+    } else if (action.kind === "resolve"
+      && findings.some((entry) => entry?.thread === action.target && ["real", "asked"].includes(entry.verdict))) {
+      list.push(`${action.target} can't be resolved: its finding is still open`);
     }
   }
-  if (state === "Ready to merge" || actions.some((action) => action?.kind === "merge")) {
+  // What contradicts itself.
+  const merges = actions.some((action) => action?.kind === "merge");
+  if (merges !== (state === "Ready to merge")) list.push("`Ready to merge` and a `merge` action go together");
+  if (merges || state === "Ready to merge") {
     list.push(...(item.headRefOid ? against(item) : ["it is an issue"]).map((fact) => `it can't be merged: ${fact}`));
+    if (findings.some((entry) => ["real", "asked"].includes(entry?.verdict))) list.push("it can't be merged: a finding is `real` or `asked`");
+  }
+  if (item.checks?.waiting.length && !actions.some((action) => action?.kind === "approve")) {
+    list.push("a run waits for the owner's approval, and no action is `approve`");
+  }
+  if (state === "Waits on another item" && !rests.length && !item.labelNames.includes("blocked: upstream")) {
+    list.push("`rests` must name the item it waits for");
   }
   return unique(list);
 }
@@ -668,7 +724,10 @@ function verdictLines({ state, reason, tried, findings, actions }) {
   const counts = FINDINGS.map((verdict) => [findings.filter((entry) => entry.verdict === verdict).length, verdict])
     .filter(([count]) => count).map(([count, verdict]) => `${count} ${verdict}`);
   if (counts.length) out.push(`  findings: ${counts.join(", ")}`);
-  for (const { thread, why } of findings.filter((entry) => entry.verdict === "real")) out.push(one(`  real, ${thread}:`), ...quoted(why));
+  // The next review needs the real ones, and the owner fixes the small ones after the merge.
+  for (const kind of ["real", "small"]) {
+    for (const { thread, why } of findings.filter((entry) => entry.verdict === kind)) out.push(one(`  ${kind}, ${thread}:`), ...quoted(why));
+  }
   for (const action of actions) out.push(`  action, ${action.kind} ${name(action.target)}:`, ...quoted(action.text));
   return out;
 }
@@ -691,10 +750,12 @@ async function verdicts(file) {
       bad.push(...list.map((fault) => `  ${entry}: ${fault}`));
       continue;
     }
+    const item = [...data.pulls, ...data.issues].find((one) => one.number === verdict.number);
+    // A pull request rests on the issues it is about, whatever the agent listed.
+    const rests = unique([...verdict.rests, ...(item.closes ?? []), ...(item.mentionsOpen ?? [])]);
     kept[verdict.number] = {
-      at: data.at, rules: data.rules, verdict,
-      parts: [...data.pulls, ...data.issues].find((item) => item.number === verdict.number).parts,
-      rests: Object.fromEntries(verdict.rests.map((number) => [number, isOpen(data, number)])),
+      at: data.at, rules: data.rules, verdict, parts: item.parts,
+      rests: Object.fromEntries(rests.map((number) => [number, restOf(data, number)])),
     };
   }
   for (const number of Object.keys(kept)) if (!isOpen(data, Number(number))) delete kept[number];
@@ -702,7 +763,7 @@ async function verdicts(file) {
   writeFileSync(path, JSON.stringify(kept, null, 1));
 
   const items = [...data.pulls, ...data.issues];
-  const upstream = items.filter((item) => item.labelNames.includes("blocked: upstream"));
+  const upstream = items.filter(parked);
   const judged = items.filter((item) => !upstream.includes(item) && (!item.due || kept[item.number]?.at === data.at));
   const missing = items.filter((item) => !upstream.includes(item) && !judged.includes(item));
   const out = [`VERDICTS (${judged.length})`,
@@ -710,6 +771,7 @@ async function verdicts(file) {
   for (const state of STATES) {
     for (const item of judged.filter((entry) => kept[entry.number].verdict.state === state)) {
       out.push("", `#${item.number} ${name(item.title)}, ${item.turn.quietDays} days quiet`, ...verdictLines(kept[item.number].verdict));
+      if (state === "Ready to merge") out.push(...warnings(item).map((warning) => `  WARNING: ${warning}`));
     }
   }
   if (upstream.length) out.push("", "UPSTREAM, by label", ...upstream.map((item) => `  #${item.number} ${name(item.title)}`));
@@ -734,7 +796,7 @@ function show(data, number) {
   if (cut.length) out.push("", "INCOMPLETE, read the rest on GitHub", ...cut.map((line) => one(`  ${line}`)));
   if (item.due?.again) {
     out.push("", one(`LAST VERDICT, ${item.last.at}. Judged again: ${item.due.why}`), ...verdictLines(item.last.verdict).map(one));
-    for (const { thread, verdict, why } of item.last.verdict.findings.filter((entry) => entry.verdict !== "real")) out.push(one(`  finding ${thread}: ${verdict}`), ...quoted(why));
+    for (const { thread, verdict, why } of item.last.verdict.findings.filter((entry) => !["real", "small"].includes(entry.verdict))) out.push(one(`  finding ${thread}: ${verdict}`), ...quoted(why));
   }
   out.push("", `The verdict goes to ${join(verdictsOf(resolve(file)), `${number}.json`)}`);
   return out.join("\n");

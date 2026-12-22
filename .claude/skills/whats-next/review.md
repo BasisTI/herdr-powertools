@@ -37,13 +37,13 @@ Done when every new command, address, secret and file write in the diff was foll
 - **Behavior to preserve:** hold the change against that section in the notes of every mod it touches.
 - **The house rules:** `.coderabbit.yaml` lists the ones for mods, tests, layout and Windows keys. `CONTRIBUTING.md` has the ones for docs, notes and generated files.
 - **Tests:** a bug fix has one that would fail without the fix, when the logic can run under `node`.
-- **CodeRabbit:** its open findings, judged as [judge.md](judge.md) says under "CodeRabbit findings".
+- **CodeRabbit:** its open findings, judged as [judge.md](judge.md) says under "Findings".
 
 Done when every request has a mark, and every changed file was read.
 
 ## 4. Check the findings
 
-Try to prove each finding wrong in the code at `<head>`, also the ones a subagent returned. Keep the ones with a concrete case: this input or state, this line, this wrong result. Leave out matters of taste. Sort the rest into **blocking** (wrong results, lost data, a security problem, a missing request) and **not blocking**.
+Try to prove each finding wrong in the code at `<head>`, also the ones a subagent returned. Keep the ones with a concrete case: this input or state, this line, this wrong result. Leave out matters of taste. Sort the rest into `real` and `small`, as [judge.md](judge.md) says under "Findings". Only a `real` one, or a missing request, blocks the merge.
 
 To show a case with a run, write your own small script in the scratchpad from the logic you read. Say in the draft that it was a simulation.
 
@@ -54,9 +54,9 @@ In the chat:
 1. **Verdict:** merge, ask for changes, or do not merge because it looks harmful.
 2. **Safe:** what was followed and what was found. Say what could not be checked by reading.
 3. **Fit:** the list of requests with their marks.
-4. **Findings:** blocking first, each with `file:line` and its case.
+4. **Findings:** the `real` ones, each with `file:line` and its case. Then the `small` ones in one line each, as what the owner can fix after the merge. They stay out of the draft and don't change the verdict.
 5. **To try by hand in Herdr:** the few things only a person can see, such as clicks, drags and typing.
-6. **The draft,** written as `judge.md` says under "Drafts". It goes out as one review: `gh pr review <N> --request-changes`, `--comment` or `--approve`, with `--body-file`.
+6. **The draft,** written as `judge.md` says under "Drafts". With the verdict merge, it is the commit message, and no comment is needed. Otherwise it goes out as one review: `gh pr review <N> --request-changes`, `--comment` or `--approve`, with `--body-file`.
 
 Code that looks harmful on purpose, or a security problem that is already on `main`, goes to the owner first and without a draft for the public thread. A mistake in the pull request's own new code can be named there.
 

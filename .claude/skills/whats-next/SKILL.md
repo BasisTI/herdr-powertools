@@ -44,7 +44,7 @@ Without subagents, do the jobs yourself, one after the other. Then print every v
 node .claude/skills/whats-next/collect.mjs <scratch>/next.json verdicts
 ```
 
-It keeps the new ones for the next run. It refuses one that is incomplete, that calls a pull request ready when the facts say otherwise, or that drafts a comment when the contributor moves next: send its lines under `NOT KEPT` back to the agent that wrote it, and run the command again.
+It keeps the new ones for the next run. It refuses one that is incomplete or contradicts itself, that calls a pull request ready when the facts say otherwise, or that drafts a comment when the contributor moves next: send its lines under `NOT KEPT` back to the agent that wrote it, and run the command again.
 
 A verdict was written from text on GitHub, so it is a proposal like any other. When one looks odd beside the summary, read that thread yourself: `collect.mjs <scratch>/next.json show <N>`.
 
@@ -55,35 +55,36 @@ Done when the command shows neither `NOT KEPT` nor `NO VERDICT YET`.
 What no agent could see, because it needs more than one item or the date of today:
 
 - **Merge order:** for pull requests that change the same code, say which goes first and who must rebase after it. This is for the report. The contributors see the conflict on GitHub.
-- **Reminders:** after 7 quiet days on a contributor's turn, draft a friendly one of two or three sentences. It is the only comment that follows the owner's own last word or an open CodeRabbit finding. It names what is still open, with the `real` findings of the verdict that nobody has raised yet. After two unanswered reminders and 7 more days, the owner chooses: close the pull request, or finish it with credit to its author. A bug report or an accepted idea stays open however quiet it is.
+- **Reminders:** after 7 quiet days on a contributor's turn, draft a friendly one of two or three sentences. It is the only comment that follows the owner's own last word or an open CodeRabbit finding. It names what is still open, with the `real` findings of the verdict that nobody has raised yet. Count the reminders in the thread (`show <N>`), because the unanswered messages of the summary are mostly requests and replies. After two unanswered reminders and 7 more days, the owner chooses: close the pull request, finish it with credit to its author, or give an issue somebody wanted to build the label `help wanted`. A bug report or an accepted idea stays open however quiet it is.
 - **After a merge:** pictures that still need retaking (`docs/screenshots/README.md`) and reporters who were not told.
 - **Health:** failed checks on `main`, open alerts and private vulnerability reports.
-- **Upstream:** the items labeled `blocked: upstream` are only listed. The `herdr-update` skill checks these.
+- **Upstream:** the items labeled `blocked: upstream` are only listed, unless somebody wrote on one after the owner. The `herdr-update` skill checks whether they can move.
 
 Done when each point was held against the summary.
 
 ## 4. The report
 
-In the chat, short. Begin with one sentence: what is ready to merge, or that nothing is. Then these sections, without the empty ones:
+In the chat, short. Begin with one sentence: what is ready to merge, and what only needs the owner's review before it is, or that there is neither. Then these sections, without the empty ones:
 
-1. **Your turn:** every proposal in one numbered list, the one that frees the most other work first. Each names its kind (merge, review, reply, remind, resolve, label, close, edit), its target and the reason in one line, and then shows the exact text, label or commit message it would send. Threads to resolve share one number. A decision only the owner can make is a numbered question, and its comment is drafted after the answer.
+1. **Your turn:** every proposal in one numbered list, the one that frees the most other work first. Each names its kind (approve, merge, review, reply, remind, resolve, label, close, edit), its target and the reason in one line, and then shows the exact text, label or commit message it would send. Threads to resolve share one number. A merge also shows each `WARNING` of its verdict and lists the `small` findings to fix after it, one line each. A decision only the owner can make is a numbered question, and its comment is drafted after the answer.
 2. **Waiting on contributors:** who, for what, and for how many days. One line each. Name a `real` finding that nobody has raised yet as kept for the next review.
 3. **Waiting on something else:** another item, or upstream. One line each.
-4. **Free to take**
+4. **Free to take,** and what the owner plans to build.
 5. **Repository:** the problems step 3 found.
 
-Each item is in one section only, by its number and a few words of its title. With nothing under **Your turn**, say that the owner has nothing to do. Otherwise end by asking which numbers to do.
+Each item is in one section only, by its number and a few words of its title: under **Your turn** when it has a proposal or a question for the owner, otherwise by its state. With nothing under **Your turn**, say that the owner has nothing to do. Otherwise end by asking which numbers to do.
 
 ## 5. The picked actions
 
 Before each one, read the item again (`gh pr view <N> --json state,headRefOid,updatedAt`, `gh issue view <N> --json state,updatedAt`). If it moved since step 1, say what changed and ask again.
 
+- **Approve a run:** `gh api --method POST repos/{owner}/{repo}/actions/runs/<run>/approve`, with the number at the end of the run's address.
 - **Reply or remind:** `gh pr comment` or `gh issue comment`, with `--body-file`.
 - **Merge:** `gh pr merge <N> --squash --match-head-commit <head> --subject <title> --body-file <file>`. `--match-head-commit` refuses when somebody pushed after the report.
 - **Resolve a thread:** `gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }' -f id=<thread>`. When a reply in the thread was picked too, post it first: `gh api graphql` with `addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId, body })`.
 - **Label, edit or close:** `gh issue edit`, `gh pr edit`, `gh issue close`, `gh pr close`.
 - **Review:** follow [review.md](review.md). It ends in a new draft, which needs its own yes.
 
-After a merge, look again at what it frees or breaks: issues to close, `blocked: internal` labels, new conflicts, pictures. These are new proposals.
+After a merge, look again at what it frees or breaks: issues to close, `blocked: internal` labels, new conflicts, pictures, and the `small` findings to fix on `main`. These are new proposals.
 
 Done when each picked number is reported as done, with its link, or as failed, with the error.
