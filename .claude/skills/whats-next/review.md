@@ -37,7 +37,7 @@ Done when every new command, address, secret and file write in the diff was foll
 - **Behavior to preserve:** hold the change against that section in the notes of every mod it touches.
 - **The house rules:** `.coderabbit.yaml` lists the ones for mods, tests, layout and Windows keys. `CONTRIBUTING.md` has the ones for docs, notes and generated files.
 - **Tests:** a bug fix has one that would fail without the fix, when the logic can run under `node`.
-- **CodeRabbit:** its open findings, judged as in step 3 of `SKILL.md`.
+- **CodeRabbit:** its open findings, judged as [judge.md](judge.md) says under "CodeRabbit findings".
 
 Done when every request has a mark, and every changed file was read.
 
@@ -56,7 +56,7 @@ In the chat:
 3. **Fit:** the list of requests with their marks.
 4. **Findings:** blocking first, each with `file:line` and its case.
 5. **To try by hand in Herdr:** the few things only a person can see, such as clicks, drags and typing.
-6. **The draft,** written as `SKILL.md` says under "Drafts". It goes out as one review: `gh pr review <N> --request-changes`, `--comment` or `--approve`, with `--body-file`.
+6. **The draft,** written as `judge.md` says under "Drafts". It goes out as one review: `gh pr review <N> --request-changes`, `--comment` or `--approve`, with `--body-file`.
 
 Code that looks harmful on purpose, or a security problem that is already on `main`, goes to the owner first and without a draft for the public thread. A mistake in the pull request's own new code can be named there.
 

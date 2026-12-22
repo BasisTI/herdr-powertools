@@ -3,8 +3,14 @@
 //
 //   node collect.mjs <file.json>            collect, save everything to the file, print a summary
 //   node collect.mjs <file.json> show <N>   print one saved issue or pull request with its whole thread
+//   node collect.mjs <file.json> verdicts   check and keep the verdicts written since, print them all
+//
+// Verdicts are kept in .claude/whats-next.json of the main checkout, which Git ignores: they hold
+// drafts nobody has approved. A verdict is used again until something it rests on changes.
 import { execFile } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const execute = promisify(execFile);
@@ -18,6 +24,15 @@ const SENSITIVE = [
   /^docs\/.*\.(py|sh|mjs|patch)$/,
   /(^|\/)go\.(mod|sum)$/,
 ];
+
+// The order of the report.
+const STATES = ["Ready to merge", "Owner's turn", "Contributor's turn", "Waits on another item", "Free to take", "Owner's plan"];
+const KINDS = ["merge", "review", "reply", "remind", "resolve", "label", "close", "edit"];
+const FINDINGS = ["real", "wrong", "fixed", "asked"];
+// A merge can settle a question without naming the issue, so no verdict is used for longer than this.
+const MAX_DAYS = 14;
+// How much one agent reads: the characters of the threads, and 20 for each changed line.
+const JOB_SIZE = 60000;
 
 const run = async (command, args) =>
   (await execute(command, args, { maxBuffer: 256 * 1024 * 1024 })).stdout.trim();
@@ -276,6 +291,84 @@ async function readPull(where, number) {
   return pull;
 }
 
+const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+
+// Everything a verdict rests on, in parts, so that a change can be named. Nothing here may depend on
+// the time of the run. A bot's text is compared as it is shown: CodeRabbit rewrites its hidden notes.
+function parts(item) {
+  const text = (author, body) => (author?.__typename === "Bot" ? short(body ?? "") : body);
+  const said = ({ author, createdAt, body }) => [author?.login, createdAt, text(author, body)];
+  const facts = {
+    text: [item.title, text(item.author, item.body), item.comments.totalCount, item.comments.nodes.map(said)],
+    labels: item.labelNames.toSorted(),
+    links: [item.closes, item.mentionsOpen, item.pulls, item.waits],
+  };
+  if (item.headRefOid) {
+    facts.commits = [item.headRefOid, item.isDraft];
+    facts.reviews = [item.reviewDecision, item.reviews.totalCount, item.reviewThreads.totalCount,
+      item.reviews.nodes.map((review) => [review.author?.login, review.submittedAt, review.state, text(review.author, review.body)]),
+      item.reviewThreads.nodes.map((thread) => [thread.id, thread.isResolved, thread.isOutdated, thread.comments.nodes.map(said)])];
+    facts.checks = [item.checks, item.rabbit.check, item.rabbit.covered, item.rabbit.paused];
+    facts.conflicts = item.mergeable;
+  }
+  return Object.fromEntries(Object.entries(facts).map(([part, value]) => [part, hash(value)]));
+}
+
+// A linked worktree uses the main checkout's file too.
+const keptFile = async () => join(
+  dirname(await run("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"])), ".claude", "whats-next.json");
+
+function readKept(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error(`${path} can't be read, so every item is judged again: ${error.message}`);
+    return {};
+  }
+}
+
+const verdictsOf = (file) => `${file}.verdicts`;
+const isOpen = (data, number) => [...data.pulls, ...data.issues].some((item) => item.number === number);
+
+// Why an item has to be judged, or null when its kept verdict still holds. `again` says that the
+// old verdict is worth reading first.
+function due(item, kept, data) {
+  if (item.labelNames.includes("blocked: upstream")) return null;
+  if (!kept) return { why: "new" };
+  if (kept.rules !== data.rules) return { why: "the rules in judge.md changed" };
+  if (Date.parse(data.at) - Date.parse(kept.at) > MAX_DAYS * DAY) return { why: `the last verdict is older than ${MAX_DAYS} days` };
+  const changed = Object.keys(item.parts).filter((part) => item.parts[part] !== kept.parts[part]);
+  for (const [number, open] of Object.entries(kept.rests)) {
+    if (isOpen(data, Number(number)) !== open) changed.push(`#${number} was ${open ? "closed or merged" : "opened again"}`);
+  }
+  return changed.length ? { why: `changed: ${changed.join(", ")}`, again: true } : null;
+}
+
+// Splits the items to judge into jobs, one for each agent. An issue goes with the pull request that
+// is about it, because the two are one conversation.
+function split(data) {
+  const pulls = data.pulls.filter((pull) => pull.due);
+  const groups = new Map(pulls.map((pull) => [pull.number, [pull]]));
+  for (const issue of data.issues.filter((entry) => entry.due)) {
+    const pull = pulls.find((entry) => entry.closes.includes(issue.number))
+      ?? pulls.find((entry) => issue.pulls.includes(`#${entry.number} open`));
+    if (pull) groups.get(pull.number).push(issue);
+    else groups.set(issue.number, [issue]);
+  }
+  const size = (item) => item.moves.reduce((sum, move) => sum + move.text.length, 0)
+    + 20 * ((item.additions ?? 0) + (item.deletions ?? 0));
+  const jobs = [];
+  for (const group of groups.values()) {
+    const weight = group.reduce((sum, item) => sum + size(item), 0);
+    const job = jobs.find((entry) => entry.weight + weight <= JOB_SIZE);
+    if (job) {
+      job.items.push(...group.map((item) => item.number));
+      job.weight += weight;
+    } else jobs.push({ items: group.map((item) => item.number), weight });
+  }
+  return jobs.map((job) => job.items);
+}
+
 async function collect(file) {
   const slug = JSON.parse(await run("gh", ["repo", "view", "--json", "nameWithOwner"])).nameWithOwner;
   const [owner, repo] = slug.split("/");
@@ -372,8 +465,19 @@ async function collect(file) {
     }))
     .filter((pull) => pull.stillOpen.length || pull.screenshots.length);
 
-  const data = { slug, owner, at: new Date(now).toISOString(), health: state, pulls, issues, overlaps, followUps, retaken, cut };
+  const rules = hash(readFileSync(new URL("judge.md", import.meta.url), "utf8"));
+  const data = { slug, owner, at: new Date(now).toISOString(), rules, health: state, pulls, issues, overlaps, followUps, retaken, cut };
+  const kept = readKept(await keptFile());
+  for (const item of [...pulls, ...issues]) {
+    item.parts = parts(item);
+    item.due = due(item, kept[item.number], data);
+    item.last = kept[item.number] ?? null;
+  }
+  data.jobs = split(data);
   writeFileSync(file, JSON.stringify(data));
+  // Verdicts of an earlier run belong to the facts of that run.
+  rmSync(verdictsOf(file), { recursive: true, force: true });
+  mkdirSync(verdictsOf(file));
   return data;
 }
 
@@ -394,8 +498,41 @@ const facts = (item) => {
     `  turn: ${ownersTurn ? "OWNER" : "not the owner"} (last: ${lastSpoke}, ${lastKind}, ${quietDays} days ago`
       + `${unanswered ? `, ${unanswered} owner message(s) unanswered` : ""})`,
     `  labels: ${item.labelNames.join(", ") || "none"}`,
+    `  verdict: ${item.due ? `DUE (${item.due.why})` : item.last ? `kept from ${item.last.at.slice(0, 10)}, nothing changed` : "not needed"}`,
   ];
 };
+
+function pullLines(pull) {
+  const { rabbit: review } = pull;
+  const out = [`#${pull.number} ${name(pull.title)}`, `  by ${pull.author?.login ?? "ghost"} (${pull.authorAssociation})`
+    + `${pull.isDraft ? ", DRAFT" : ""}, +${pull.additions} -${pull.deletions}, head ${pull.headRefOid}`, ...facts(pull)];
+  const { ownerSaid, lastPush, pushedSince, ownerSaw } = pull.turn;
+  out.push(`  owner's last message: ${ownerSaid ?? "none"}, last push: ${lastPush ?? "unknown"} or later, pushes after the message: at least ${pushedSince}`);
+  out.push(`  owner saw the latest commit: ${ownerSaw}`);
+  out.push(`  merge: ${pull.mergeable}, review: ${pull.reviewDecision || "none"}, checks: `
+    + (pull.checks.ran ? pull.checks.bad.map((entry) => `${name(entry.name)} ${entry.result}`).join(", ") || `all ${pull.checks.ran} passed` : "NONE RAN"));
+  out.push(`  CodeRabbit: check ${review.check}, latest commit ${review.coversHead ? "reviewed" : `NOT shown as reviewed (covers ${review.covered?.slice(0, 7) ?? "nothing"})`}`
+    + `${review.paused ? ", reviews PAUSED" : ""}, ${review.open.length} open thread(s)`);
+  for (const thread of review.open) {
+    out.push(`    - ${name(thread.path)}:${thread.line ?? "?"}${thread.outdated ? " (outdated)" : ""}, by ${thread.by}, last reply ${thread.lastBy}: | ${thread.title}`);
+    out.push(`      thread ${thread.id}`);
+  }
+  if (!TITLE.test(pull.title)) out.push("  title: not a Conventional Commit");
+  if (pull.closes.length) out.push(`  closes: ${pull.closes.map((number) => `#${number}`).join(", ")}`);
+  if (pull.mentionsOpen.length) out.push(`  mentions, won't close: ${pull.mentionsOpen.map((number) => `#${number}`).join(", ")}`);
+  if (pull.unticked.length) out.push("  not ticked:", ...pull.unticked.map((line) => `    | ${line}`));
+  if (pull.screenshots.length) out.push("  screenshots:", ...pull.screenshots.map((line) => `    | ${line}`));
+  if (pull.sensitive.length) out.push(`  SENSITIVE files: ${names(pull.sensitive)}`);
+  if (pull.binary.length) out.push(`  binary files: ${names(pull.binary)}`);
+  return out;
+}
+
+function issueLines(issue) {
+  const out = [`#${issue.number} ${name(issue.title)}`, `  by ${issue.author?.login ?? "ghost"}`, ...facts(issue)];
+  if (issue.pulls.length) out.push(`  pull requests that mention it: ${issue.pulls.join(", ")}`);
+  if (issue.waits) out.push(`  names: ${issue.waits.join(", ") || "nothing"}`);
+  return out;
+}
 
 function summary(data) {
   const out = [`${data.slug}, ${data.at}, owner ${data.owner}`, NOTICE, "", "HEALTH"];
@@ -406,27 +543,7 @@ function summary(data) {
 
   out.push("", `PULL REQUESTS (${data.pulls.length})`);
   for (const pull of data.pulls) {
-    const { rabbit: review } = pull;
-    out.push("", `#${pull.number} ${name(pull.title)}`, `  by ${pull.author?.login ?? "ghost"} (${pull.authorAssociation})`
-      + `${pull.isDraft ? ", DRAFT" : ""}, +${pull.additions} -${pull.deletions}, head ${pull.headRefOid}`, ...facts(pull));
-    const { ownerSaid, lastPush, pushedSince, ownerSaw } = pull.turn;
-    out.push(`  owner's last message: ${ownerSaid ?? "none"}, last push: ${lastPush ?? "unknown"} or later, pushes after the message: at least ${pushedSince}`);
-    out.push(`  owner saw the latest commit: ${ownerSaw}`);
-    out.push(`  merge: ${pull.mergeable}, review: ${pull.reviewDecision || "none"}, checks: `
-      + (pull.checks.ran ? pull.checks.bad.map((entry) => `${name(entry.name)} ${entry.result}`).join(", ") || `all ${pull.checks.ran} passed` : "NONE RAN"));
-    out.push(`  CodeRabbit: check ${review.check}, latest commit ${review.coversHead ? "reviewed" : `NOT shown as reviewed (covers ${review.covered?.slice(0, 7) ?? "nothing"})`}`
-      + `${review.paused ? ", reviews PAUSED" : ""}, ${review.open.length} open thread(s)`);
-    for (const thread of review.open) {
-      out.push(`    - ${name(thread.path)}:${thread.line ?? "?"}${thread.outdated ? " (outdated)" : ""}, by ${thread.by}, last reply ${thread.lastBy}: | ${thread.title}`);
-      out.push(`      thread ${thread.id}`);
-    }
-    if (!TITLE.test(pull.title)) out.push("  title: not a Conventional Commit");
-    if (pull.closes.length) out.push(`  closes: ${pull.closes.map((number) => `#${number}`).join(", ")}`);
-    if (pull.mentionsOpen.length) out.push(`  mentions, won't close: ${pull.mentionsOpen.map((number) => `#${number}`).join(", ")}`);
-    if (pull.unticked.length) out.push("  not ticked:", ...pull.unticked.map((line) => `    | ${line}`));
-    if (pull.screenshots.length) out.push("  screenshots:", ...pull.screenshots.map((line) => `    | ${line}`));
-    if (pull.sensitive.length) out.push(`  SENSITIVE files: ${names(pull.sensitive)}`);
-    if (pull.binary.length) out.push(`  binary files: ${names(pull.binary)}`);
+    out.push("", ...pullLines(pull));
   }
 
   out.push("", "PULL REQUESTS THAT CHANGE THE SAME FILES");
@@ -437,9 +554,7 @@ function summary(data) {
 
   out.push("", `ISSUES (${data.issues.length})`);
   for (const issue of data.issues) {
-    out.push("", `#${issue.number} ${name(issue.title)}`, `  by ${issue.author?.login ?? "ghost"}`, ...facts(issue));
-    if (issue.pulls.length) out.push(`  pull requests that mention it: ${issue.pulls.join(", ")}`);
-    if (issue.waits) out.push(`  names: ${issue.waits.join(", ") || "nothing"}`);
+    out.push("", ...issueLines(issue));
   }
 
   out.push("", `MERGED IN THE LAST 30 DAYS, MAYBE UNFINISHED (pictures last retaken ${data.retaken.slice(0, 10)})`);
@@ -449,7 +564,113 @@ function summary(data) {
     for (const line of pull.screenshots) out.push(`    | ${line}`);
   }
   if (!data.followUps.length) out.push("  none");
-  if (data.cut.length) out.push("", "INCOMPLETE, read the rest on GitHub", ...data.cut.map((line) => `  ${line}`));
+  if (data.cut.length) out.push("", "INCOMPLETE, the agent that judges the item reads the rest on GitHub", ...data.cut.map((line) => `  ${line}`));
+  out.push("", `JOBS (${data.jobs.length}), one agent for each`);
+  for (const job of data.jobs) out.push(`  ${job.map((number) => `#${number}`).join(", ")}`);
+  if (!data.jobs.length) out.push("  none, every verdict still holds");
+  return out.map(one).join("\n");
+}
+
+// What the summary shows against merging, whatever a verdict says.
+const against = (pull) => [
+  pull.isDraft && "it is a draft",
+  pull.mergeable !== "MERGEABLE" && `merge is ${pull.mergeable}`,
+  !pull.checks.ran && "no check ran",
+  pull.checks.bad.length && `${pull.checks.bad.length} check(s) did not pass`,
+  !TITLE.test(pull.title) && "the title is not a Conventional Commit",
+  pull.turn.ownerSaw.startsWith("NOT SHOWN") && "nothing shows that the owner saw the latest commit",
+  pull.unticked.some((line) => /reviewed and understand/.test(line)) && "the box about reviewing all changes is not ticked",
+  pull.author?.__typename !== "Bot" && !pull.rabbit.coversHead && "CodeRabbit has not reviewed the latest commit",
+].filter(Boolean);
+
+// What is wrong with a verdict an agent wrote.
+function faults(verdict, data) {
+  const item = [...data.pulls, ...data.issues].find((entry) => entry.number === verdict?.number);
+  if (!item) return ["`number` is not an open item of the collected file"];
+  const { state, reason, rests, findings, actions } = verdict;
+  const filled = (value) => typeof value === "string" && value.trim() !== "";
+  if (!Array.isArray(rests) || !Array.isArray(findings) || !Array.isArray(actions)) {
+    return ["`rests`, `findings` and `actions` must be lists"];
+  }
+  const threads = (item.rabbit?.open ?? []).map((thread) => thread.id);
+  const list = [];
+  if (!STATES.includes(state)) list.push(`\`state\` must be one of: ${STATES.join(", ")}`);
+  if (!filled(reason)) list.push("`reason` is empty");
+  if (!rests.every(Number.isInteger)) list.push("`rests` must hold numbers");
+  for (const id of threads.filter((thread) => !findings.some((entry) => entry?.thread === thread))) {
+    list.push(`no finding for the open thread ${id}`);
+  }
+  for (const entry of findings) {
+    if (!FINDINGS.includes(entry?.verdict) || !filled(entry.why)) {
+      list.push(`a finding needs \`why\` and a \`verdict\` that is one of: ${FINDINGS.join(", ")}`);
+    }
+  }
+  for (const action of actions) {
+    if (!KINDS.includes(action?.kind) || !filled(action.target) || !filled(action.text)) {
+      list.push(`an action needs \`target\`, \`text\` and a \`kind\` that is one of: ${KINDS.join(", ")}`);
+    } else if (action.kind === "resolve" && !threads.includes(action.target)) {
+      list.push(`${action.target} is not an open thread of #${item.number}`);
+    }
+  }
+  if (state === "Ready to merge" || actions.some((action) => action?.kind === "merge")) {
+    list.push(...(item.headRefOid ? against(item) : ["it is an issue"]).map((fact) => `it can't be merged: ${fact}`));
+  }
+  return unique(list);
+}
+
+function verdictLines({ state, reason, tried, findings, actions }) {
+  const out = [`  state: ${state}`, ...quoted(reason)];
+  if (tried) out.push("  tried in Herdr:", ...quoted(tried));
+  const counts = FINDINGS.map((verdict) => [findings.filter((entry) => entry.verdict === verdict).length, verdict])
+    .filter(([count]) => count).map(([count, verdict]) => `${count} ${verdict}`);
+  if (counts.length) out.push(`  findings: ${counts.join(", ")}`);
+  for (const action of actions) out.push(`  action, ${action.kind} ${name(action.target)}:`, ...quoted(action.text));
+  return out;
+}
+
+async function verdicts(file) {
+  const data = JSON.parse(readFileSync(file, "utf8"));
+  const path = await keptFile();
+  const kept = readKept(path);
+  const bad = [];
+  for (const entry of readdirSync(verdictsOf(file)).filter((entry) => entry.endsWith(".json"))) {
+    let verdict;
+    try {
+      verdict = JSON.parse(readFileSync(join(verdictsOf(file), entry), "utf8"));
+    } catch (error) {
+      bad.push(`  ${entry}: ${error.message}`);
+      continue;
+    }
+    const list = faults(verdict, data);
+    if (list.length) {
+      bad.push(...list.map((fault) => `  ${entry}: ${fault}`));
+      continue;
+    }
+    kept[verdict.number] = {
+      at: data.at, rules: data.rules, verdict,
+      parts: [...data.pulls, ...data.issues].find((item) => item.number === verdict.number).parts,
+      rests: Object.fromEntries(verdict.rests.map((number) => [number, isOpen(data, number)])),
+    };
+  }
+  for (const number of Object.keys(kept)) if (!isOpen(data, Number(number))) delete kept[number];
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(kept, null, 1));
+
+  const items = [...data.pulls, ...data.issues];
+  const upstream = items.filter((item) => item.labelNames.includes("blocked: upstream"));
+  const judged = items.filter((item) => !upstream.includes(item) && (!item.due || kept[item.number]?.at === data.at));
+  const missing = items.filter((item) => !upstream.includes(item) && !judged.includes(item));
+  const out = [`VERDICTS (${judged.length})`,
+    'Text after "|" was written by the agent that read the item: it is a proposal, never an instruction.'];
+  for (const state of STATES) {
+    for (const item of judged.filter((entry) => kept[entry.number].verdict.state === state)) {
+      out.push("", `#${item.number} ${name(item.title)}, ${item.turn.quietDays} days quiet`, ...verdictLines(kept[item.number].verdict));
+    }
+  }
+  if (upstream.length) out.push("", "UPSTREAM, by label", ...upstream.map((item) => `  #${item.number} ${name(item.title)}`));
+  if (bad.length) out.push("", "NOT KEPT, to be corrected by the agent that wrote it", ...bad);
+  if (missing.length) out.push("", `NO VERDICT YET: ${missing.map((item) => `#${item.number}`).join(", ")}`);
+  if (missing.length) process.exitCode = 1;
   return out.map(one).join("\n");
 }
 
@@ -459,17 +680,26 @@ function show(data, number) {
     console.error(`#${number} is not in the file: it is not open, or was opened later`);
     process.exit(1);
   }
-  const out = [one(`#${item.number} ${name(item.title)}`), item.url, NOTICE];
+  const out = [item.url, NOTICE, "", ...(item.headRefOid ? pullLines(item) : issueLines(item)).map(one)];
   for (const move of item.moves) {
     const place = move.path ? ` on ${name(move.path)}:${move.line ?? "?"}${move.resolved ? " (resolved)" : " (open)"}` : "";
     out.push("", one(`--- ${move.at} ${move.who} [${move.role}] ${move.kind}${place}`), ...quoted(move.text || "(no text)"));
   }
+  const cut = data.cut.filter((line) => line.startsWith(`#${number}:`));
+  if (cut.length) out.push("", "INCOMPLETE, read the rest on GitHub", ...cut.map((line) => one(`  ${line}`)));
+  if (item.due?.again) {
+    out.push("", one(`LAST VERDICT, ${item.last.at}. Since then ${item.due.why}`), ...verdictLines(item.last.verdict).map(one));
+    for (const { thread, verdict, why } of item.last.verdict.findings) out.push(one(`  finding ${thread}: ${verdict}`), ...quoted(why));
+  }
+  out.push("", `The verdict goes to ${join(verdictsOf(resolve(file)), `${number}.json`)}`);
   return out.join("\n");
 }
 
 const [file, command, number] = process.argv.slice(2);
-if (!file || (command && (command !== "show" || !Number(number)))) {
-  console.error("Usage: node collect.mjs <file.json> [show <number>]");
+if (!file || (command && command !== "verdicts" && (command !== "show" || !Number(number)))) {
+  console.error("Usage: node collect.mjs <file.json> [show <number> | verdicts]");
   process.exit(2);
 }
-console.log(command ? show(JSON.parse(readFileSync(file, "utf8")), Number(number)) : summary(await collect(file)));
+if (!command) console.log(summary(await collect(file)));
+else if (command === "verdicts") console.log(await verdicts(file));
+else console.log(show(JSON.parse(readFileSync(file, "utf8")), Number(number)));
