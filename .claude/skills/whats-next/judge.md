@@ -91,7 +91,7 @@ Write one file for each item, with your file tool, where `show` says:
 - **The file is kept, and used again for days** until the item changes. So write dates instead of "yesterday" or "3 days ago".
 - `rests`: every other item whose closing or merging would change this verdict. The item is judged again when that happens. A forgotten number leaves an old verdict in use.
 - `findings`: one for every open thread. For a finding without a thread, `thread` holds its file and line.
-- `actions`: `kind` is `merge`, `review`, `reply`, `resolve`, `label`, `close` or `edit`. `target` is the item (`#117`), or the thread id for `resolve` and for a reply in a thread. `text` is what would be sent: the comment, the label to add or remove, the new description, the commit message with its title on the first line. For `review` and `resolve` it is the reason.
+- `actions`: `kind` is `merge`, `review`, `reply`, `resolve`, `label`, `close` or `edit`. `target` is the item itself (`#117`), or the id of one of its open threads for `resolve` and for a reply in a thread. When another item needs an action, say so in `reason`. `text` is what would be sent: the comment, the label to add or remove, the new description, the commit message with its title on the first line. For `review` and `resolve` it is the reason.
 - A security problem that is already on `main` goes into `reason`, never into a draft.
 
 Done when every item you were handed has its file, with one state, a verdict for every open thread that names the code it rests on, and the exact text of every action. Then answer with the item numbers and nothing else, because the main session reads the files.

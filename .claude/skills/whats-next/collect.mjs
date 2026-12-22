@@ -608,8 +608,10 @@ function faults(verdict, data) {
   for (const action of actions) {
     if (!KINDS.includes(action?.kind) || !filled(action.target) || !filled(action.text)) {
       list.push(`an action needs \`target\`, \`text\` and a \`kind\` that is one of: ${KINDS.join(", ")}`);
-    } else if (action.kind === "resolve" && !threads.includes(action.target)) {
-      list.push(`${action.target} is not an open thread of #${item.number}`);
+    } else if (action.kind === "resolve" ? !threads.includes(action.target)
+      : action.target !== `#${item.number}` && !(action.kind === "reply" && threads.includes(action.target))) {
+      // The facts are checked for this item only, so an action can't reach another one.
+      list.push(`${action.kind} can't target ${action.target}: it is not #${item.number} or one of its open threads`);
     }
   }
   if (state === "Ready to merge" || actions.some((action) => action?.kind === "merge")) {
@@ -641,7 +643,7 @@ async function verdicts(file) {
       bad.push(`  ${entry}: ${error.message}`);
       continue;
     }
-    const list = faults(verdict, data);
+    const list = entry === `${verdict?.number}.json` ? faults(verdict, data) : ["the file is not named after its `number`"];
     if (list.length) {
       bad.push(...list.map((fault) => `  ${entry}: ${fault}`));
       continue;
