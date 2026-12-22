@@ -33,7 +33,7 @@ Compare the owner's last requests with what came after, one by one: done, answer
 - A push that CodeRabbit is still reviewing, or a new CodeRabbit finding that is `real` (section 3): the contributor's turn, because they act on it first. A `small` or `wrong` one changes nobody's turn. A question that only the owner can answer keeps it the owner's turn.
 - `blocked: upstream`: you get such an item only when somebody wrote on it after the owner. Judge that message. Whether Herdr has moved is checked by the `herdr-update` skill.
 
-A run that `WAITS FOR THE OWNER'S APPROVAL` starts no check before they approve it, so it is their turn, whatever else is open. Read the `SENSITIVE files` and the tests first, because that code then runs in GitHub Actions. Propose `approve` when they are harmless.
+A run that `WAITS FOR THE OWNER'S APPROVAL` starts no check before they approve it, so it is their turn, whatever else is open. Read the `SENSITIVE files` and the tests first, because that code then runs in GitHub Actions. Propose `approve` only when they are harmless. Otherwise leave it out, and say in a `real` finding what the code would do.
 
 ### Ready to merge
 
@@ -110,7 +110,7 @@ Write one file for each item, with your file tool, where `show` says:
 - **The file is kept, and used again for days** until the item changes. So write dates instead of "yesterday" or "3 days ago".
 - `rests`: every other item whose merging, closing or discussion can change this verdict, such as the one it waits for or the one where a decision is made. The item is judged again when that is merged or closed, or when somebody writes there. A forgotten number leaves an old verdict in use.
 - `findings`: one for every open thread. For a finding without a thread, and for a problem you found yourself, `thread` holds its file and line.
-- `actions`: `kind` is `approve`, `merge`, `review`, `reply`, `resolve`, `label`, `close` or `edit`. `Ready to merge` always has a `merge`, and no other state has one. `target` is the item itself (`#117`), or the id of one of its open threads for `resolve` and for a reply in a thread. When another item needs an action, say so in `reason`. `text` is what would be sent: the comment, the label to add or remove, the new description, the commit message with its title on the first line. For `review` and `resolve` it is the reason, and for `approve` the address of the run and what you read.
+- `actions`: `kind` is `approve`, `merge`, `review`, `reply`, `resolve`, `label`, `close` or `edit`. `Ready to merge` always has a `merge`, and no other state has one. `target` is the item itself (`#117`), or the id of one of its open threads for `resolve` and for a reply in a thread. When another item needs an action, say so in `reason`. `text` is what would be sent: the comment, the label to add or remove, the new description, the commit message with its title on the first line. For `review` and `resolve` it is the reason, and for `approve` the address of the run from the facts and what you read.
 - A security problem that is already on `main` goes into `reason`, never into a draft.
 
 Done when every item you were handed has its file, with one state, a verdict for every open thread that names the code it rests on, and the exact text of every action. Then answer with the item numbers and nothing else, because the main session reads the files.

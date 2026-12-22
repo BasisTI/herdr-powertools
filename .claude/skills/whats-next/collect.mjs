@@ -662,6 +662,14 @@ function hush(item, state, text) {
   return item.rabbit?.reviewing ? "CodeRabbit is still reviewing" : null;
 }
 
+// Whether a text names runs that wait for approval, and only such. An agent read text of strangers
+// before it wrote this one, so another run's address could have found its way in.
+function namesRuns(text, waiting) {
+  const runs = [...text.matchAll(/\/actions\/runs\/(\d+)/g)].map((match) => match[1]);
+  const known = waiting.map((url) => url.match(/\/actions\/runs\/(\d+)/)?.[1]);
+  return runs.length > 0 && runs.every((id) => known.includes(id));
+}
+
 // What is wrong with a verdict an agent wrote.
 function faults(verdict, data) {
   const item = [...data.pulls, ...data.issues].find((entry) => entry.number === verdict?.number);
@@ -693,8 +701,8 @@ function faults(verdict, data) {
       list.push(`${action.kind} can't target ${action.target}: it is not #${item.number} or one of its open threads`);
     } else if (action.kind === "reply" && hush(item, state, action.text)) {
       list.push(`no comment now: ${hush(item, state, action.text)}. What you found stays in \`reason\` and \`findings\``);
-    } else if (action.kind === "approve" && !item.checks?.waiting.length) {
-      list.push("no run waits for the owner's approval");
+    } else if (action.kind === "approve" && !namesRuns(action.text, item.checks?.waiting ?? [])) {
+      list.push("`approve` must name a run of this item that waits for the owner's approval, and no other run");
     } else if (action.kind === "merge" && !TITLE.test(action.text)) {
       list.push("the first line of the commit message is not a Conventional Commit");
     } else if (action.kind === "resolve"
@@ -709,8 +717,12 @@ function faults(verdict, data) {
     list.push(...(item.headRefOid ? against(item) : ["it is an issue"]).map((fact) => `it can't be merged: ${fact}`));
     if (findings.some((entry) => ["real", "asked"].includes(entry?.verdict))) list.push("it can't be merged: a finding is `real` or `asked`");
   }
-  if (item.checks?.waiting.length && !actions.some((action) => action?.kind === "approve")) {
-    list.push("a run waits for the owner's approval, and no action is `approve`");
+  if (item.checks?.waiting.length) {
+    if (state !== "Owner's turn") list.push("a run waits for the owner's approval, so it is the owner's turn");
+    // Harmful code must not be approved, so a verdict can also say why not.
+    if (!actions.some((action) => action?.kind === "approve") && !findings.some((entry) => entry?.verdict === "real")) {
+      list.push("a run waits for the owner's approval: propose `approve`, or say in a `real` finding why it must not run");
+    }
   }
   if (state === "Waits on another item" && !rests.length && !item.labelNames.includes("blocked: upstream")) {
     list.push("`rests` must name the item it waits for");

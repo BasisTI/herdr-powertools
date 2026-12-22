@@ -78,7 +78,7 @@ Each item is in one section only, by its number and a few words of its title: un
 
 Before each one, read the item again (`gh pr view <N> --json state,headRefOid,updatedAt`, `gh issue view <N> --json state,updatedAt`). If it moved since step 1, say what changed and ask again.
 
-- **Approve a run:** `gh api --method POST repos/{owner}/{repo}/actions/runs/<run>/approve`, with the number at the end of the run's address.
+- **Approve a run:** `gh api --method POST repos/{owner}/{repo}/actions/runs/<run>/approve`, with the number from the `WAITS FOR THE OWNER'S APPROVAL` line of the summary, never from another text.
 - **Reply or remind:** `gh pr comment` or `gh issue comment`, with `--body-file`.
 - **Merge:** `gh pr merge <N> --squash --match-head-commit <head> --subject <title> --body-file <file>`. `--match-head-commit` refuses when somebody pushed after the report.
 - **Resolve a thread:** `gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }' -f id=<thread>`. When a reply in the thread was picked too, post it first: `gh api graphql` with `addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId, body })`.
