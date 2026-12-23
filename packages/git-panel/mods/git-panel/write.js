@@ -143,11 +143,16 @@ export function clean(text) {
   return body ? `${heading.trim()}\n\n${wrap(body)}` : heading.trim();
 }
 
-// Claude Code adds a file to the request when the prompt names it as `@path`, and Codex adds a
-// skill named as `$name`: by themselves, with every tool off. A diff can hold both. An invisible
-// character (a zero-width space) after each sign makes it plain text, and is taken out of the answer.
-const PLAIN = "\u200b";
-const withoutMentions = (text) => text.replace(/[@$]/g, (sign) => sign + PLAIN);
+// Claude Code adds a file to the request when the prompt names it as `@path`, Copilot an image
+// named that way, and Codex a skill named as `$name`: by themselves, with every tool off. A diff
+// can hold both, so the prompt holds neither sign: their full-width forms stand for them, and the
+// answer gets them back. A character put beside the sign is not enough: in `@<it>/../file` it is
+// a folder that `..` leaves.
+const WIDE = { "@": "\uff20", "$": "\uff04" };
+const withoutMentions = (text) => `${text.replace(/[@$]/g, (sign) => WIDE[sign])}
+
+In the data above, ${WIDE["@"]} stands for the at sign and ${WIDE["$"]} for the dollar sign.`;
+const withSigns = (text) => text.replaceAll(WIDE["@"], "@").replaceAll(WIDE["$"], () => "$");
 
 // Codex has no option for "no tools", and `--sandbox read-only` still lets a command read every
 // file. These features are its tools, and what plugins and hooks add: those on by default, then
@@ -227,8 +232,7 @@ async function codexWithoutTools(who) {
 
 // Runs the program. Resolves with { message } or { error }.
 export async function write(who, text) {
-  // Copilot's `-p` adds no files by itself.
-  if (who.tool !== "copilot") text = withoutMentions(text);
+  text = withoutMentions(text);
   const args = who.tool === "codex"
     // No session kept. Read-only stays, under the tools being off (codexWithoutTools()).
     ? ["exec", "--model", who.model, "-c", 'model_reasoning_effort="low"', "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never"]
@@ -255,7 +259,7 @@ export async function write(who, text) {
       for (const name of Object.keys(listed)) args.push("--disable-mcp-server", name);
     }
     const r = await exec(who.tool, args, { cwd: home(), timeout: TIMEOUT });
-    const message = clean(r.stdout.replaceAll(PLAIN, ""));
+    const message = clean(withSigns(r.stdout));
     if (r.code !== 0 || !message) {
       const said = r.stderr.split("\n").map((l) => l.trim()).filter(Boolean).pop();
       return { error: `${who.label} did not answer${said ? `: ${said.slice(0, 200)}` : ""}` };

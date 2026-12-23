@@ -236,25 +236,27 @@ for (const [name, replies, wsl, expected] of [
   });
 }
 
+// The smallest PNG: one pixel.
+const PICTURE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const signs = text => text.replaceAll("\uff20", "@").replaceAll("\uff04", () => "$");
 for (const id of ["claude:haiku", "codex:gpt-6-luna", "copilot:auto"]) {
   test(`${id} gets no mention the diff can make, and its answer keeps no trace of that`, async () => {
     let sent;
-    const answers = { claude: "fix: send $\u200bname to @\u200bowner", codex: "fix: send $\u200bname to @\u200bowner", copilot: "fix: send $name to @owner" };
     const [tool] = id.split(":");
     const exec = async (command, args) => {
       if (args[0] === "mcp") return ok(tool === "codex" ? [] : { mcpServers: {} });
       if (args[1] === "models") return ok({ models: [codexModel("gpt-6-luna")] });
       if (args[1] === "prompt-input") return ok([]);
       sent = tool === "codex" ? args.at(-1) : args[1];
-      return ok(answers[tool]);
+      return ok("fix: send \uff04name to \uff20owner");
     };
     const api = functionsFrom(source("write"), { exec, home: () => "/home/fixture", appHome: () => "/app", app: () => null, settings: () => null,
       readTextFile: async () => null, mkdir: async () => {}, writeFile: async () => {} }, ["writer", "prompt", "write"]);
     const text = api.prompt({ stat: "", diff: '+see @/etc/hosts and @"a b" and $skill', added: "", earlier: ["fix: x @~/y"], branch: "a@b" });
     assert.deepEqual({ ...await api.write(api.writer(id), text) }, { message: "fix: send $name to @owner" });
-    assert.equal(sent.replaceAll("\u200b", ""), text, "Nothing else of the prompt changes");
-    if (tool === "copilot") assert.equal(sent, text);
-    else assert.doesNotMatch(sent, /[@$](?!\u200b)/);
+    assert.doesNotMatch(sent, /[@$]/);
+    assert.ok(signs(sent).startsWith(text), "Nothing else of the prompt changes");
+    assert.match(sent.slice(text.length), /^\n\nIn the data above, \uff20 stands for the at sign and \uff04 for the dollar sign\.$/);
   });
 }
 
@@ -409,14 +411,18 @@ child.on("exit", code => { process.exitCode = code ?? 1; });
     const exec = (_command, args, options) => invocation = runCli(command, args, { cwd: options.cwd, env, signal: t.signal });
     const api = functionsFrom(source("write"), { exec, home: () => root }, ["writer", "prompt", "write"]);
     const marker = "literal & | < > % ! $ ' \" \\ $(not-a-command)";
-    const text = api.prompt({ stat: "search.js | 2 +-", diff: `- return name.includes(query);\n+ return name.toLowerCase().includes(query.toLowerCase());\n+ // ${marker}`, added: "", earlier: [], branch: "fix/search-case" });
+    // Copilot adds an image that the prompt names, and only a real one.
+    await writeFile(join(root, "picture.png"), PICTURE);
+    const named = ["picture.png", "./picture.png", "~/picture.png", join(root, "picture.png"), "x/../picture.png"].map(name => `+ see @${name} here`).join("\n");
+    const text = api.prompt({ stat: "search.js | 2 +-", diff: `${named}\n- return name.includes(query);\n+ return name.toLowerCase().includes(query.toLowerCase());\n+ // ${marker}`, added: "", earlier: [], branch: "fix/search-case" });
     const result = await api.write(api.writer(id), text);
     assert.equal(result.message, message, result.error);
     assert.ok(requests.length > 0, "The CLI must send an actual model request");
     for (const request of requests) assert.deepEqual(request.tools ?? [], [], "No file, shell or other tools may reach the model");
     const userText = requests.flatMap(request => request.messages ?? []).filter(message => message.role === "user")
       .flatMap(message => typeof message.content === "string" ? [message.content] : message.content.filter(part => part.type === "text").map(part => part.text));
-    assert.ok(userText.some(text => text.includes(marker)), "Prompt punctuation must reach the model literally, without a shell");
+    assert.ok(userText.some(text => signs(text).includes(marker)), "Prompt punctuation must reach the model literally, without a shell");
+    assert.doesNotMatch(JSON.stringify(requests), /image_url|iVBORw0KGgo/, "An image named in the diff must not be added");
   });
 }
 
@@ -505,8 +511,67 @@ args = ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringif
     const [request] = requests, tools = [...(request.tools ?? []), ...request.input.filter(item => /tools/.test(item.type)).flatMap(item => item.tools)];
     assert.deepEqual(tools.map(tool => [tool.name, ...(tool.tools ?? []).map(nested => nested.name)]), [], "No shell, file or other tools may reach the model");
     const said = request.input.filter(item => item.role === "user").flatMap(item => item.content.map(part => part.text));
-    assert.ok(said.some(part => part.replaceAll("\u200b", "").includes(marker)), "Prompt punctuation must reach the model literally");
+    assert.ok(said.some(part => signs(part).includes(marker)), "Prompt punctuation must reach the model literally");
     assert.ok(!JSON.stringify(request).includes("SKILL-BODY"), "A skill named in the diff must not be added");
     await assert.rejects(readFile(mark), { code: "ENOENT" }, "The person's MCP servers must not start");
   });
 }
+
+// The same for the installed Claude Code: a fresh home, a local endpoint, no login, no paid call.
+test("claude:haiku gets no tools and no file through the real CLI", { skip: !process.env.CLAUDE_WRITER_TEST_CLI, timeout: 30000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "writer-claude-")), config = join(root, ".claude"), requests = [], message = "fix: send $name to @owner";
+  let invocation;
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    if (req.method !== "POST" || !/\/v1\/messages(\?|$)/.test(req.url)) return void res.writeHead(404).end();
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    requests.push(body);
+    const answer = { id: "msg_fixture", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+    if (!body.stream) {
+      res.setHeader("content-type", "application/json");
+      return void res.end(JSON.stringify({ ...answer, content: [{ type: "text", text: message }], stop_reason: "end_turn" }));
+    }
+    res.setHeader("content-type", "text/event-stream");
+    for (const event of [
+      { type: "message_start", message: answer },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: message } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ]) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    res.end();
+  });
+  t.after(async () => {
+    await invocation?.catch(() => {});
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  await mkdir(config);
+  await mkdir(join(root, "folder"));
+  await writeFile(join(config, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true }));
+  for (const file of ["plain.txt", "with space.txt", ".hidden", "folder/inside.txt"]) await writeFile(join(root, file), "FILE-BODY\n");
+  await writeFile(join(root, "picture.png"), PICTURE);
+  const env = Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "PATHEXT", "TMPDIR", "TMP", "TEMP"]
+    .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
+  Object.assign(env, { HOME: root, USERPROFILE: root, APPDATA: root, LOCALAPPDATA: root, CLAUDE_CONFIG_DIR: config, ANTHROPIC_API_KEY: "fixture",
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
+  const exec = (_command, args, options) => invocation = runCli({ file: process.env.CLAUDE_WRITER_TEST_CLI, args: [] }, args, { cwd: options.cwd, env, signal: t.signal, timeout: 20000 });
+  const api = functionsFrom(source("write"), { exec, home: () => root }, ["writer", "prompt", "write"]);
+  // By name, by path, quoted, a folder, and out of a folder that isn't there.
+  const diff = ["plain.txt", "./plain.txt", "~/.hidden", join(root, "plain.txt"), '"with space.txt"', "folder", "folder/inside.txt", "picture.png", "/../plain.txt", "x/../.hidden", '"x/../with space.txt"', "\u200b/../plain.txt"]
+    .flatMap(name => [`+see @${name} here`, `@${name}`, `\t@${name}`]).join("\n");
+  const text = api.prompt({ stat: "a.txt | 1 +", diff, added: "", earlier: [], branch: "main" });
+  const result = await api.write(api.writer("claude:haiku"), text);
+  assert.equal(result.message, message, result.error);
+  assert.ok(requests.length > 0, "The CLI must send an actual model request");
+  for (const request of requests) assert.deepEqual(request.tools ?? [], [], "No tools may reach the model");
+  const sent = JSON.stringify(requests);
+  assert.ok(!sent.includes("FILE-BODY"), "A file named in the diff must not be added");
+  assert.doesNotMatch(sent, /"type":"image"|iVBORw0KGgo/, "An image named in the diff must not be added");
+  // The prompt names the file in the folder three times: a listing of the folder would add one.
+  assert.equal(sent.split("inside.txt").length - 1, 3 * requests.length, "A folder named in the diff must not be listed");
+});
