@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { app, data } from "../../../../docs/tests/issues-host.mjs";
 
 const { grouped, forAgent, search, sorted, classify, priorityOf, typeOf, areaOf, isBlockedLabel, priorityLabel, priorityLevels,
-  setPriority, editIssue, createLabel, addLabel, removeLabel, listLabels, tidyBody } = data;
+  setPriority, editIssue, createLabel, addLabel, addListed, addPriority, removeLabel, listLabels, tidyBody } = data;
 
 test("priority labels in the spellings repositories use, from 0 (most urgent) to 3", () => {
   const priorities = {
     "priority:P1": 1, "P1": 1, "p0": 0, "P1: High": 1, "priority-2": 2, "priority: high": 1, "prio:low": 3,
     "priority/critical-urgent": 0, "priority/important-soon": 1, "priority/important-longterm": 2, "priority/backlog": 3,
-    "high priority": 1, "Low-Priority": 3, "P4": 3,
+    "high priority": 1, "Low-Priority": 3, "P4": 3, "p1-high": 1, "P0_critical": 0, "P2 - soon": 2, "P1 (next)": 1,
+    "p5.js 2.0+": null, "p5.strands": null, "p4-spec": null,
     "p2p": null, "priority": null, "phase 1": null, "bug": null, "urgent": null,
   };
   for (const [name, level] of Object.entries(priorities)) assert.equal(priorityOf(name), level, name);
@@ -112,6 +113,8 @@ function github({ host = "github.com", labels = [], has = [], issue = { title: "
     }
     const path = args.find(a => a.startsWith("repos/"));
     if (/\/issues\/\d+\/labels/.test(path)) return ok(JSON.stringify(has));
+    const one = /\/labels\/(.+)$/.exec(path);
+    if (one) return labels.includes(decodeURIComponent(one[1])) ? ok(decodeURIComponent(one[1])) : { code: 1, stdout: '{"message":"Not Found"}', stderr: "gh: Not Found (HTTP 404)" };
     if (/\/labels/.test(path)) return ok(labels.map(name => JSON.stringify({ name, color: "aaaaaa", description: "" })).join("\n"));
     return ok(JSON.stringify(issue));
   };
@@ -164,6 +167,26 @@ test("labels are read and written on the repository's own host, with names sent 
   assert.deepEqual(writes, ["POST repos/me/a/issues/7/labels labels[]=2048", "DELETE repos/me/a/issues/7/labels/a%2Fb"]);
   github({ fail: "HTTP 403: Resource not accessible by integration" });
   await assert.rejects(addLabel("me/a", 7, "bug", "/a", null), /Resource not accessible/);
+});
+
+test("a label from the list is added only while the repository still has it, so GitHub never makes one", async () => {
+  let writes = github({ labels: ["bug", "a/b"] });
+  await addListed("me/a", 7, "a/b", "/a", null);
+  assert.deepEqual(writes.splice(0), ["POST repos/me/a/issues/7/labels labels[]=a/b"]);
+  await assert.rejects(addListed("me/a", 7, "renamed since", "/a", null), /"renamed since" is no longer in this repository/);
+  assert.deepEqual(writes, []);
+  // Any other failure is said as it is.
+  app.exec = async () => ({ code: 1, stdout: "", stderr: "error connecting to api.github.com" });
+  await assert.rejects(addListed("me/a", 7, "bug", "/a", null), /error connecting/);
+});
+
+test("a priority label added by its name takes the place of the others, whatever its case", async () => {
+  const writes = github({ has: ["P2", "bug"] });
+  await addPriority("me/a", 7, "P0", "/a", null);
+  assert.deepEqual(writes, ["POST repos/me/a/issues/7/labels labels[]=P0", "DELETE repos/me/a/issues/7/labels/P2"]);
+  const same = github({ has: ["P1", "bug"] });
+  await addPriority("me/a", 7, "p1", "/a", null);
+  assert.deepEqual(same, [], "GitHub's P1 is p1 too");
 });
 
 test("a title and body are saved only over what editing started from", async () => {

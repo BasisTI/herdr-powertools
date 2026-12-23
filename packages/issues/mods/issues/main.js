@@ -17,9 +17,9 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Scrollbar, ScrollHandle, TextView, InputState, Input, TextareaState, Textarea } from "gpui-base";
-import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking } from "herdr";
+import { spaces, panes, focused, exec, theme, props, window, layout, layoutOptions, shared, nextCommand, openOverlay, run, checking, keys } from "herdr";
 import { repoOf, fetchIssues, isDenied, search, grouped, VIEWS, forAgent, ago, setPriority, editIssue, isPriority, isBlocked, classify, areaOf, typeOf,
-  priorityLabel, priorityLevels, listLabels, createLabel, addLabel, removeLabel, tidyBody } from "./data.js";
+  priorityLabel, priorityLevels, listLabels, createLabel, addLabel, addListed, addPriority, removeLabel, tidyBody } from "./data.js";
 
 const MOD = "issues";
 const EVERY = 5 * 60 * 1000;
@@ -80,6 +80,18 @@ const enabled = () => (shared("powertools.features") ?? layoutOptions())?.issues
 
 const mac = () => window()?.platform === "macos";
 
+// Cmd+Enter (Ctrl+Enter on Windows and Linux) in a description. The field itself takes it for a line
+// break, in place of any selected text, and only then says `submit`: saved from there, that break went
+// to GitHub. So the key is bound as deep as the field, which then never gets it, and arrives as the
+// command `save`. Herdr drops every binding when keys.json changes: bound again then (`render`).
+let boundKeys = null;
+const keysMoved = () => boundKeys !== JSON.stringify(keys());
+function bindSave(cx) {
+  if (!keysMoved()) return;
+  cx.bind_keys([{ keystroke: mac() ? "cmd-enter" : "ctrl-enter", action: `${MOD}.save`, context: `mod == ${MOD} > IssueDescription > Input` }]);
+  boundKeys = JSON.stringify(keys());
+}
+
 // The letter keys of the list, as a Korean keyboard types them.
 const HANGUL = { "ㅊ": "c", "ㅐ": "o", "ㅎ": "g", "ㄱ": "r" };
 
@@ -118,6 +130,8 @@ export default class Issues extends View {
     this.views = load("views", {}); this.view = null; this.start = null;
     try { this.collapsed = new Set(JSON.parse(localStorage.getItem("collapsed") ?? "[]")); } catch { this.collapsed = new Set(); }
     this.issues = []; this.repo = null; this.root = null; this.on = null; this.key = null;
+    // The last repository shown and its machine: what is typed and unfolded is theirs (`show`).
+    this.last = { repo: null, on: null };
     this.loading = false; this.error = null; this.fetched = 0; this.flash = null; this.copied = null;
     this.expanded = new Set();
     // Writes to GitHub: an issue being saved (`id()` → "priority" | "labels" | "edit"), kept
@@ -154,6 +168,7 @@ export default class Issues extends View {
     this.query.on("focus", (_e, cx) => { this.querying = true; cx.notify(); });
     this.query.on("blur", (_e, cx) => { this.querying = false; cx.notify(); });
     if (checking()) return;
+    bindSave(cx);
     this.due(cx);
     cx.timer.every(20000, cx => this.due(cx));
     cx.spawn(async cx => {
@@ -161,6 +176,7 @@ export default class Issues extends View {
         const command = await nextCommand();
         if (command === "refresh") this.refresh(cx, true);
         if (command === "focus") { this.handle.focus(); cx.notify(); }
+        if (command === "save") this.saveTyped(cx);
       }
     });
   }
@@ -176,7 +192,7 @@ export default class Issues extends View {
     if (!this.wasShown) return;
     if (JSON.stringify(location()) !== this.key) return this.refresh(cx);
     if (this.owed || Date.now() - this.fetched > EVERY) this.refresh(cx);
-    if (this.labelsOwed) { this.labelsOwed = false; if (this.expanded.size) this.loadLabels(cx); }
+    if (this.labelsOwed && this.repo) { this.labelsOwed = false; if (this.expanded.size) this.loadLabels(cx); }
     this.checkRefs(cx);
   }
 
@@ -276,6 +292,7 @@ export default class Issues extends View {
         this.issues = issues; this.total = total; this.fetched = fetched;
         if (this.ticket === ticket) this.error = null;   // a later read's error stays
         this.startOn(ranked);
+        if (force) this.labelsAgain(repo, on, cx);
       } catch (e) {
         const error = String(e?.message ?? e);
         const gone = isDenied(error) && this.drop(source(repo, on), turn);
@@ -287,14 +304,20 @@ export default class Issues extends View {
     });
   }
 
-  // Switch the panel to a repository, with its kept issues if there are any.
+  // Switch the panel to a repository, with its kept issues if there are any. To none (null) while a new
+  // folder's isn't known yet, after a lookup that failed, or outside a checkout: what is typed and
+  // unfolded waits then, unseen, and goes only once another repository shows.
   show(repo, root, on) {
-    if (repo !== this.repo) { this.flash = null; this.expanded.clear(); this.clearSearch(); this.start = null; this.menu = null; }
-    // A draft or a question belongs to the machine too: its `gh` login is the one that would write.
-    if (!this.here(repo, on)) {
-      this.failed.clear(); for (const number of [...this.drafts.keys()]) this.stopEditing(number); this.stopPicking(); this.asking = null;
-      // Cards still unfolded need the labels this machine's login reads.
-      if (this.expanded.size) { this.labelsOwed = true; this.wasShown = false; }
+    if (repo !== this.repo) { this.flash = null; this.menu = null; }
+    if (repo) {
+      if (repo !== this.last.repo) { this.expanded.clear(); this.clearSearch(); this.start = null; }
+      // A draft or a question belongs to the machine too: its `gh` login is the one that would write.
+      if (!this.visited(repo, on)) {
+        this.failed.clear(); for (const number of [...this.drafts.keys()]) this.stopEditing(number); this.stopPicking(); this.asking = null;
+        // Cards still unfolded need the labels this machine's login reads.
+        if (this.expanded.size) { this.labelsOwed = true; this.wasShown = false; }
+      }
+      this.last = { repo, on };
     }
     const kept = repo ? this.kept(repo, on) : null;
     this.view = this.views[repo] ?? null;
@@ -572,6 +595,9 @@ export default class Issues extends View {
 
   here(repo, on) { return source(repo, on) === source(this.repo, this.on); }
 
+  // The same, also while no repository shows after it: the drafts, questions and failures are still its own.
+  visited(repo, on) { return source(repo, on) === source(this.last.repo, this.last.on); }
+
   // Change one kept issue in place, so a write shows before GitHub is read again; what its
   // labels say (priority, type, area) is read again from them. A repository no longer shown has
   // its kept issues changed, and is read again when it shows.
@@ -593,7 +619,7 @@ export default class Issues extends View {
   // GitHub is read again then too.
   write(number, kind, cx, work, done) {
     const repo = this.repo, root = this.root, on = this.on, id = this.id(number);
-    if (this.saving.has(id)) return;
+    if (!repo || this.saving.has(id)) return;
     this.stopAsking(number);
     this.saving.set(id, kind); this.failed.delete(number); cx.notify();
     cx.spawn(async cx => {
@@ -602,7 +628,7 @@ export default class Issues extends View {
         const result = await work(repo, root, on, cx);
         read = done(result, repo, on) !== false;
       } catch (e) {
-        if (this.here(repo, on)) this.failed.set(number, String(e?.message ?? e));
+        if (this.visited(repo, on)) this.failed.set(number, String(e?.message ?? e));
         if (kind !== "edit") this.labelsAgain(repo, on, cx);
       } finally {
         this.saving.delete(id);
@@ -631,7 +657,7 @@ export default class Issues extends View {
     if (priority === i.priority) return;
     this.write(i.number, "priority", cx, (repo, root, on) => setPriority(repo, i.number, priority, create, root, on), (label, repo, on) => {
       if (label?.missing) {
-        if (this.here(repo, on)) this.asking = { number: i.number, name: label.missing, why: "It has no priority labels yet.", yes: cx => this.setPriority(i, priority, cx, true) };
+        if (this.visited(repo, on)) this.asking = { number: i.number, name: label.missing, why: "It has no priority labels yet.", yes: cx => this.setPriority(i, priority, cx, true) };
         return false;
       }
       // A label made just now: the levels offered are those the repository has from now on.
@@ -645,8 +671,9 @@ export default class Issues extends View {
     });
   }
 
-  // The label picker of a card: the repository's labels (read once per repository), filtered
-  // by what is typed; a click adds or removes one, Enter adds the one typed in full or asks to create it.
+  // The label picker of a card: the repository's labels (read once per repository, and again on ↻),
+  // filtered by what is typed; a click adds or removes one, Enter adds the one typed in full or asks to
+  // create it. A priority the repository has is set with the row above.
   startPicking(i, cx) {
     this.stopPicking();
     const filter = InputState.new({ placeholder: "Filter, or a new label name" });
@@ -656,9 +683,10 @@ export default class Issues extends View {
     filter.on("blur", (_e, cx) => { picking.focused = false; cx.notify(); });
     filter.on("submit", (_e, cx) => {
       const issue = this.issues.find(x => x.number === picking.number);
-      const [first] = this.choices(picking);
-      if (!issue || !picking.text.trim()) return;
-      if (first?.exact) this.toggleLabel(issue, first.label, cx); else this.askLabel(issue, picking.text.trim(), cx);
+      const [first] = this.choices(picking), typed = picking.text.trim();
+      if (!issue || !typed || !Array.isArray(this.labels())) return;
+      if (first?.exact) { if (!issue.names.includes(first.label.name)) this.toggleLabel(issue, first.label, cx); }
+      else if (!this.hasLabel(typed)) this.askLabel(issue, typed, cx);
     });
     this.loadLabels(cx);
     cx.timer.after(40, () => filter.focus());
@@ -696,10 +724,16 @@ export default class Issues extends View {
       } catch (e) {
         if (!current()) return;
         this.repoLabels.delete(from);
-        if (this.picking && this.here(repo, on)) this.failed.set(this.picking.number, String(e?.message ?? e));
+        if (this.picking && this.visited(repo, on)) this.failed.set(this.picking.number, String(e?.message ?? e));
       }
       cx.notify();
     });
+  }
+
+  // Does the repository have a label of this name, as last read? GitHub's names ignore case.
+  hasLabel(name) {
+    const all = this.labels();
+    return Array.isArray(all) && all.some(l => l.name.toLowerCase() === name.toLowerCase());
   }
 
   // The labels to show in a picker, priority labels left out: matches of the typed text first.
@@ -714,7 +748,7 @@ export default class Issues extends View {
 
   toggleLabel(i, label, cx) {
     const has = i.names.includes(label.name);
-    this.write(i.number, "labels", cx, (repo, root, on) => (has ? removeLabel : addLabel)(repo, i.number, label.name, root, on), (_done, repo, on) =>
+    this.write(i.number, "labels", cx, (repo, root, on) => (has ? removeLabel : addListed)(repo, i.number, label.name, root, on), (_done, repo, on) =>
       this.patch(repo, on, i.number, x => {
         const labels = has ? x.labels.filter(l => l.name !== label.name) : [...x.labels, { name: label.name, color: label.color }];
         return { labels, names: labels.map(l => l.name) };
@@ -732,17 +766,18 @@ export default class Issues extends View {
       // The list may be stale: a label someone made meanwhile is just added (and the list read again).
       let made;
       try { made = await createLabel(repo, { name }, root, on); }
-      catch (e) { if (!/already_exists/i.test(String(e?.message ?? e))) throw e; made = { name, color: "#ededed" }; this.labelsAgain(repo, on, cx); }
+      catch (e) { if (!/already_exists/.test(`${e?.answer} ${e?.message}`)) throw e; made = { name, color: "#ededed" }; this.labelsAgain(repo, on, cx); }
       const known = this.repoLabels.get(source(repo, on));
       if (Array.isArray(known) && !known.some(l => l.name.toLowerCase() === name.toLowerCase())) known.push(made);
-      await addLabel(repo, i.number, name, root, on);
+      // A priority takes the place of the issue's other one.
+      await (isPriority(name) ? addPriority : addLabel)(repo, i.number, name, root, on);
       return made;
     }, (made, repo, on) => {
       this.patch(repo, on, i.number, x => {
-        const labels = [...x.labels, { name, color: made.color }];
+        const labels = [...x.labels.filter(l => !isPriority(name) || !isPriority(l.name)), { name, color: made.color }];
         return { labels, names: labels.map(l => l.name) };
       });
-      if (this.here(repo, on) && this.picking?.number === i.number) { this.picking.filter.set_value(""); this.picking.text = ""; }
+      if (this.visited(repo, on) && this.picking?.number === i.number) { this.picking.filter.set_value(""); this.picking.text = ""; }
     });
   }
 
@@ -753,11 +788,10 @@ export default class Issues extends View {
     body.set_auto_grow(6, 24);
     const draft = { number: i.number, title, body, base: { title: i.title, body: i.body }, focused: null };
     for (const [state, name] of [[title, "title"], [body, "body"]]) {
-      state.on("focus", (_e, cx) => { draft.focused = name; cx.notify(); });
+      state.on("focus", (_e, cx) => { for (const d of this.drafts.values()) d.focused = null; draft.focused = name; cx.notify(); });
       state.on("blur", (_e, cx) => { if (draft.focused === name) { draft.focused = null; cx.notify(); } });
     }
     title.on("submit", (_e, cx) => this.save(i.number, cx));
-    body.on("submit", (e, cx) => { if (e?.secondary) this.save(i.number, cx); });
     this.drafts.set(i.number, draft);
     this.failed.delete(i.number);
     cx.timer.after(40, () => body.focus());
@@ -771,9 +805,15 @@ export default class Issues extends View {
     this.drafts.delete(number);
   }
 
+  // Cmd+Enter in a description: the issue whose description has the keyboard.
+  saveTyped(cx) {
+    const draft = [...this.drafts.values()].find(d => d.focused === "body");
+    if (draft) this.save(draft.number, cx);
+  }
+
   save(number, cx) {
     const e = this.drafts.get(number);
-    if (!e || this.saving.has(this.id(e.number))) return;
+    if (!e || !this.repo || this.saving.has(this.id(e.number))) return;
     const typed = e.title.value(), title = typed.trim(), body = e.body.value();
     if (!title) { this.failed.set(e.number, "The title can't be empty."); cx.notify(); return; }
     // Only what changed is written: a description left alone stays as GitHub has it.
@@ -918,8 +958,7 @@ export default class Issues extends View {
       .child(editing
         ? v_flex().gap(6)
             .child(field("title", Input.new(editing.title)))
-            .child(field("body", Textarea.new(editing.body))
-              .on_key_down((e, cx) => { if (e.key === "enter" && (mac() ? e.modifiers?.platform : e.modifiers?.control)) { this.save(i.number, cx); cx.stop_propagation(); } }))
+            .child(field("body", Textarea.new(editing.body)).key_context("IssueDescription"))
         : i.body
           ? div().text_size(12).whitespace_normal().child(TextView.markdown(`md-${i.number}`, i.body).selectable(true)
               .on_link_click((url, cx) => this.open(url, cx)))
@@ -966,7 +1005,7 @@ export default class Issues extends View {
         .child(l.name)
         .when(on, el => el.child(div().text_color(t.dim).child("✓")));
     });
-    if (typed && Array.isArray(known) && !choices.some(c => c.exact)) {
+    if (typed && Array.isArray(known) && !this.hasLabel(typed)) {
       chips.push(this.chip(`new-${i.number}`, `+ Create "${typed}"`, t.accent, t,
         { strong: true, tip: "Create this label in the repository and add it (asks first)", click: saving ? null : cx => this.askLabel(i, typed, cx) }));
     }
@@ -979,7 +1018,7 @@ export default class Issues extends View {
       .child(!Array.isArray(known)
         ? div().text_size(11).text_color(t.dim).child("Reading labels…")
         : chips.length ? h_flex().flex_wrap().gap(4).children(chips)
-        : div().text_size(11).text_color(t.dim).child("No labels"));
+        : div().text_size(11).text_color(t.dim).child(typed && this.hasLabel(typed) ? "A priority: set it above" : "No labels"));
   }
 
   render(cx) {
@@ -992,6 +1031,7 @@ export default class Issues extends View {
       cx.spawn(async cx => { await cx.sleep(0); this.queued = null; this.due(cx); });
     }
     this.wasShown = shown;
+    if (!checking() && keysMoved()) cx.spawn(async cx => { await cx.sleep(0); bindSave(cx); });
     // The scrollbar comes with the second draw. After a reload of the mod the window still knows the
     // bar but the scroll handle is new, with no size before its first layout: the app then warns that
     // the bar drives nothing.

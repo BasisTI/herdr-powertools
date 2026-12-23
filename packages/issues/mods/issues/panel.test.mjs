@@ -515,6 +515,8 @@ async function editable({ labels = ["P1"], names = [], body = "Old body", fail =
     if (x >= 0) {
       const error = typeof fail === "function" ? fail(args[x + 1]) : fail;
       if (error) return { code: 1, stdout: "", stderr: error };
+      if (/\/a\/labels$/.test(args[x + 2]) && app.labels.includes(field("name")))
+        return { code: 1, stdout: '{"message":"Validation Failed","errors":[{"resource":"Label","code":"already_exists","field":"name"}]}', stderr: "gh: Validation Failed (HTTP 422)" };
       if (p.gate) await p.gate;
       p.writes.push([args[x + 1], args[x + 2], ...args.filter(a => /^(name|labels\[\]|title|body)=/.test(a))].join(" "));
       const [method, path] = args.slice(x + 1, x + 3), labels = app.issues[0].labels.nodes;
@@ -523,7 +525,8 @@ async function editable({ labels = ["P1"], names = [], body = "Old body", fail =
       if (method === "DELETE") labels.splice(labels.findIndex(l => l.name === decodeURIComponent(path.split("/").pop())), 1);
       return { code: 0, stdout: "", stderr: "" };
     }
-    const path = args.find(a => a.startsWith("repos/"));
+    const path = args.find(a => a.startsWith("repos/")), one = /\/labels\/(.+)$/.exec(path);
+    if (one && !app.labels.includes(decodeURIComponent(one[1]))) return { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
     const out = /\/issues\/\d+\/labels/.test(path) ? JSON.stringify(app.issues[0].labels.nodes.map(l => l.name))
       : /\/labels/.test(path) ? app.labels.map(name => JSON.stringify({ name, color: "000000" })).join("\n")
       : JSON.stringify({ title: app.issues[0].title, body: app.issues[0].body });
@@ -808,6 +811,108 @@ test("after a refused label write the labels are read again only once the panel 
     await draw(); await settle();
     assert.equal(lists(), before + 1, `${how}: only once`);
   }
+});
+
+test("Cmd+Enter in a description saves it as typed: it is bound before the field, which adds a line break to it", async () => {
+  const { panel, cx, writes, issue, draw } = await editable();
+  // The bindings are the app's, and gone once keys.json changes: they are made again then, and only then.
+  app.bound = []; app.keymap = [{ section: "global", keys: "cmd-t", action: "tab.new" }];
+  await draw(); await draw();
+  assert.deepEqual(app.bound, [{ keystroke: "cmd-enter", action: "issues.save", context: "mod == issues > IssueDescription > Input" }]);
+  const press = async () => { app.command("save"); await settle(); };
+  panel.expand(1, cx);
+  panel.startEditing(issue(), cx);
+  const { title, body } = panel.drafts.get(1);
+  body.set_value("Mine, as typed");
+  await press();
+  title.say("focus");
+  await press();
+  assert.deepEqual(writes, [], "no description has the keyboard");
+  // The field's own answer to the key, should it get it: a line break and `submit`. Nothing is saved.
+  title.say("blur"); body.say("focus");
+  body.set_value("Mine,\n as typed"); body.say("submit", { secondary: true, shift: false });
+  await settle();
+  assert.deepEqual(writes, []);
+  body.set_value("Mine, as typed");
+  await press();
+  assert.deepEqual([writes, panel.drafts.size], [["PATCH repos/me/a/issues/1 body=Mine, as typed"], 0]);
+});
+
+test("a draft waits while no repository shows: a folder not seen before, or a lookup that failed", async () => {
+  const p = await editable({ labels: ["bug"] });
+  const { panel, cx, writes, issue, draw } = p;
+  Object.assign(app.roots, { "/a/src": "/a", "/a/new": "/a" });
+  panel.expand(1, cx); await settle();
+  panel.startEditing(issue(), cx);
+  const draft = panel.drafts.get(1);
+  draft.title.set_value("Mine");
+  panel.startPicking(issue(), cx);
+  panel.askLabel(issue(), "later", cx);
+  const kept = () => [panel.repo, panel.drafts.get(1) === draft, draft.title.released, panel.expanded.has(1), panel.asking?.name, Boolean(panel.picking)];
+
+  // Another folder of the same repository.
+  app.folder = "/a/src"; await draw();
+  assert.deepEqual(kept(), ["me/a", true, undefined, true, "later", true]);
+
+  // GitHub is out of reach: Save fails, then ↻ can't look the repository up. Nothing can be written meanwhile.
+  const run = app.exec;
+  app.exec = async (cmd, args, o) => cmd === "gh" ? { code: 1, stdout: "", stderr: "error connecting to api.github.com" } : run(cmd, args, o);
+  panel.save(1, cx); await settle();
+  assert.match(panel.failed.get(1), /error connecting/);
+  panel.refresh(cx, true); await settle();
+  assert.deepEqual([panel.repo, panel.drafts.get(1) === draft], [null, true]);
+  panel.save(1, cx); panel.setPriority({ number: 1, priority: null }, 1, cx); await settle();
+  assert.deepEqual([writes, panel.saving.size], [[], 0]);
+  app.exec = run;
+  await p.tick();
+  assert.deepEqual(kept().slice(0, 4), ["me/a", true, undefined, true]);
+  panel.save(1, cx); await settle();
+  assert.deepEqual(writes.splice(0), ["PATCH repos/me/a/issues/1 title=Mine"]);
+
+  // The same repository in a folder not seen before, on another machine: the draft goes, as another login would write it.
+  panel.startEditing(issue(), cx);
+  const second = panel.drafts.get(1);
+  Object.assign(app, { folder: "/a/new", machine: "box" }); await draw();
+  assert.deepEqual([panel.repo, panel.on, panel.drafts.size, second.title.released], ["me/a", "box", 0, true]);
+});
+
+test("↻ reads the labels again, and one gone from GitHub isn't made again by adding it", async () => {
+  const { panel, cx, writes, issue } = await editable({ labels: ["bug", "old name"] });
+  const names = () => panel.labels()?.map?.(l => l.name);
+  panel.expand(1, cx); await settle();
+  assert.deepEqual(names(), ["bug", "old name"]);
+  app.labels = ["bug", "new name"];
+  panel.toggleLabel(issue(), { name: "old name", color: "#000000" }, cx); await settle();
+  assert.deepEqual([writes, issue().names], [[], []]);
+  assert.match(panel.failed.get(1), /"old name" is no longer in this repository/);
+  assert.deepEqual(names(), ["bug", "new name"], "read again after the failure");
+  app.labels = ["bug", "new name", "newest"];
+  panel.refresh(cx, true); await settle();
+  assert.deepEqual(names(), ["bug", "new name", "newest"]);
+});
+
+test("the label field: Enter only adds, a label made meanwhile is added, and a priority replaces the other", async () => {
+  const { panel, cx, writes, issue } = await editable({ labels: ["bug", "P2"], names: ["bug", "P2"] });
+  panel.expand(1, cx);
+  panel.startPicking(issue(), cx); await settle();
+  const enter = async text => { const f = panel.picking.filter; f.set_value(text); f.say("change"); f.say("submit"); await settle(); };
+  await enter("bug");
+  assert.deepEqual([writes, panel.asking], [[], null], "the issue has it: it stays");
+  await enter("p2");
+  assert.deepEqual([writes, panel.asking], [[], null], "a priority of the repository isn't offered as new");
+
+  // On GitHub since the list was read.
+  app.labels = ["bug", "P2", "fresh"];
+  await enter("fresh");
+  assert.equal(panel.asking.name, "fresh");
+  panel.asking.yes(cx); await settle();
+  assert.deepEqual([writes.splice(0), panel.failed.size], [["POST repos/me/a/issues/1/labels labels[]=fresh"], 0]);
+  assert.deepEqual(panel.labels().map(l => l.name), ["bug", "P2", "fresh"]);
+
+  panel.askLabel(issue(), "P0", cx);
+  panel.asking.yes(cx); await settle();
+  assert.deepEqual(writes, ["POST repos/me/a/labels name=P0", "POST repos/me/a/issues/1/labels labels[]=P0", "DELETE repos/me/a/issues/1/labels/P2"]);
+  assert.deepEqual([issue().priority, issue().names.includes("P2")], [0, false]);
 });
 
 test("each issue keeps a draft of its own", async () => {

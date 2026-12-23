@@ -83,9 +83,10 @@ function parts(repo) {
 // `gh api` on the host of `repo`.
 const api = (repo, args, root, on) => gh(["api", "--hostname", parts(repo).host, ...args], root, on);
 
+// A refused call throws gh's message. GitHub's own answer, with the reason's code, is on stdout: `answer`.
 async function gh(args, root, on) {
   const r = await exec("gh", args, { cwd: root, on, timeout: TIMEOUT });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `gh exited ${r.code}`);
+  if (r.code !== 0) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `gh exited ${r.code}`), { answer: r.stdout });
   return r.stdout;
 }
 
@@ -110,11 +111,12 @@ function priorityWord(word) {
 
 // The priority a label names, 0 (most urgent) to 3, or null: `priority:P1`, `P1`, `P1: High`,
 // `priority-2`, `priority: high`, `priority/critical-urgent`, `high priority`, `prio:low`...
-// Levels past 3 (`P4`) count as 3.
+// Levels past 3 (`P4`) count as 3. A word joined to it must name a level too (`p1-high`): `p5.js` and
+// `p4-spec` are names, and setting a priority would take such a label off the issue.
 export function priorityOf(name) {
   const s = name.trim().toLowerCase();
-  const bare = /^p([0-9])(?![a-z0-9])/.exec(s);
-  if (bare) return Math.min(3, Number(bare[1]));
+  const bare = /^p([0-9])(?![a-z0-9.])(?:[-_](\S.*))?/.exec(s);
+  if (bare) return bare[2] && priorityWord(bare[2]) === null ? null : Math.min(3, Number(bare[1]));
   const before = /^(?:priority|prio|pri)\s*[:/\-_ ]\s*(.+)$/.exec(s);
   if (before) return priorityWord(before[1]);
   const after = /^(.+?)[\s\-_]+priority$/.exec(s);
@@ -197,8 +199,32 @@ export async function addLabel(repo, number, name, root, on) {
   await api(repo, ["-X", "POST", `${parts(repo).base}/issues/${number}/labels`, "-f", `labels[]=${name}`], root, on);
 }
 
+// Add a label the panel's list has. GitHub makes a label it doesn't know when one is added to an issue,
+// so it is asked first: the list may be older than a label's removal, and none is made without a yes.
+export async function addListed(repo, number, name, root, on) {
+  try { await api(repo, [`${parts(repo).base}/labels/${encodeURIComponent(name)}`, "--jq", ".name"], root, on); }
+  catch (e) { throw /HTTP 404/.test(e.message) ? new Error(`The label "${name}" is no longer in this repository.`) : e; }
+  await addLabel(repo, number, name, root, on);
+}
+
 export async function removeLabel(repo, number, name, root, on) {
   await api(repo, ["-X", "DELETE", `${parts(repo).base}/issues/${number}/labels/${encodeURIComponent(name)}`], root, on);
+}
+
+const labelsOf = async (repo, number, root, on) =>
+  JSON.parse(await api(repo, [`${parts(repo).base}/issues/${number}/labels?per_page=100`, "--jq", "[.[].name]"], root, on));
+
+// Leave an issue that has the labels `now` with one priority label, `name`, or with none (null).
+// GitHub takes names that differ only in case for the same label.
+async function onlyPriority(repo, number, name, now, root, on) {
+  const same = x => x.toLowerCase() === name?.toLowerCase();
+  if (name !== null && !now.some(same)) await addLabel(repo, number, name, root, on);
+  for (const other of now.filter(x => isPriority(x) && !same(x))) await removeLabel(repo, number, other, root, on);
+}
+
+// Give an issue a priority label the repository has, as its only one.
+export async function addPriority(repo, number, name, root, on) {
+  await onlyPriority(repo, number, name, await labelsOf(repo, number, root, on), root, on);
 }
 
 // Make `priority` (0-3, or null for none) the issue's only priority label, and return that
@@ -207,7 +233,7 @@ export async function removeLabel(repo, number, name, root, on) {
 // without it nothing is written and the answer is { missing: the label's name }. The issue's labels
 // are read from GitHub first, so a label someone added since the panel last read it is kept.
 export async function setPriority(repo, number, priority, create, root, on) {
-  const now = JSON.parse(await api(repo, [`${parts(repo).base}/issues/${number}/labels?per_page=100`, "--jq", "[.[].name]"], root, on));
+  const now = await labelsOf(repo, number, root, on);
   let want = null;
   if (priority !== null) {
     const all = await listLabels(repo, root, on);
@@ -217,9 +243,8 @@ export async function setPriority(repo, number, priority, create, root, on) {
     }
     if (!want && !create) return { missing: PRIORITY_LABELS[priority].name };
     want ??= await createLabel(repo, PRIORITY_LABELS[priority], root, on);
-    if (!now.includes(want.name)) await addLabel(repo, number, want.name, root, on);
   }
-  for (const name of now.filter(x => isPriority(x) && x !== want?.name)) await removeLabel(repo, number, name, root, on);
+  await onlyPriority(repo, number, want?.name ?? null, now, root, on);
   return want && { name: want.name, color: want.color };
 }
 
