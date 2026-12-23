@@ -236,6 +236,28 @@ for (const [name, replies, wsl, expected] of [
   });
 }
 
+for (const id of ["claude:haiku", "codex:gpt-6-luna", "copilot:auto"]) {
+  test(`${id} gets no mention the diff can make, and its answer keeps no trace of that`, async () => {
+    let sent;
+    const answers = { claude: "fix: send $\u200bname to @\u200bowner", codex: "fix: send $\u200bname to @\u200bowner", copilot: "fix: send $name to @owner" };
+    const [tool] = id.split(":");
+    const exec = async (command, args) => {
+      if (args[0] === "mcp") return ok(tool === "codex" ? [] : { mcpServers: {} });
+      if (args[1] === "models") return ok({ models: [codexModel("gpt-6-luna")] });
+      if (args[1] === "prompt-input") return ok([]);
+      sent = tool === "codex" ? args.at(-1) : args[1];
+      return ok(answers[tool]);
+    };
+    const api = functionsFrom(source("write"), { exec, home: () => "/home/fixture", appHome: () => "/app", app: () => null, settings: () => null,
+      readTextFile: async () => null, mkdir: async () => {}, writeFile: async () => {} }, ["writer", "prompt", "write"]);
+    const text = api.prompt({ stat: "", diff: '+see @/etc/hosts and @"a b" and $skill', added: "", earlier: ["fix: x @~/y"], branch: "a@b" });
+    assert.deepEqual({ ...await api.write(api.writer(id), text) }, { message: "fix: send $name to @owner" });
+    assert.equal(sent.replaceAll("\u200b", ""), text, "Nothing else of the prompt changes");
+    if (tool === "copilot") assert.equal(sent, text);
+    else assert.doesNotMatch(sent, /[@$](?!\u200b)/);
+  });
+}
+
 async function cliCommand(file) {
   if (!/\.cmd$/i.test(file)) return { file, args: [] };
   // npm's global and project-local shims both resolve their package from here.
@@ -472,7 +494,9 @@ args = ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringif
     const api = functionsFrom(source("write"), {
       exec, home: () => root, appHome: () => root, settings: () => ({}), window: () => null, app: () => null, mkdir, writeFile, readTextFile: path => readFile(path, "utf8"),
     }, ["writer", "prompt", "write"]);
-    const marker = "literal & | < > % ! $ ' \" \\ $(not-a-command)";
+    await mkdir(join(config, "skills", "fixture"), { recursive: true });
+    await writeFile(join(config, "skills", "fixture", "SKILL.md"), "---\nname: fixture\ndescription: Fixture\n---\nSKILL-BODY\n");
+    const marker = "literal & | < > % ! $ ' \" \\ $(not-a-command) $fixture = 1";
     const text = api.prompt({ stat: "search.js | 2 +-", diff: `+ // ${marker}`, added: "", earlier: [], branch: "fix/search-case" });
     const result = await api.write(api.writer(id), text);
     assert.equal(result.message, message, result.error);
@@ -481,7 +505,8 @@ args = ["-e", ${JSON.stringify(`require("node:fs").writeFileSync(${JSON.stringif
     const [request] = requests, tools = [...(request.tools ?? []), ...request.input.filter(item => /tools/.test(item.type)).flatMap(item => item.tools)];
     assert.deepEqual(tools.map(tool => [tool.name, ...(tool.tools ?? []).map(nested => nested.name)]), [], "No shell, file or other tools may reach the model");
     const said = request.input.filter(item => item.role === "user").flatMap(item => item.content.map(part => part.text));
-    assert.ok(said.some(part => part.includes(marker)), "Prompt punctuation must reach the model literally");
+    assert.ok(said.some(part => part.replaceAll("\u200b", "").includes(marker)), "Prompt punctuation must reach the model literally");
+    assert.ok(!JSON.stringify(request).includes("SKILL-BODY"), "A skill named in the diff must not be added");
     await assert.rejects(readFile(mark), { code: "ENOENT" }, "The person's MCP servers must not start");
   });
 }

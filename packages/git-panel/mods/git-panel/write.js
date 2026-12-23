@@ -143,6 +143,12 @@ export function clean(text) {
   return body ? `${heading.trim()}\n\n${wrap(body)}` : heading.trim();
 }
 
+// Claude Code adds a file to the request when the prompt names it as `@path`, and Codex adds a
+// skill named as `$name`: by themselves, with every tool off. A diff can hold both. An invisible
+// character (a zero-width space) after each sign makes it plain text, and is taken out of the answer.
+const PLAIN = "\u200b";
+const withoutMentions = (text) => text.replace(/[@$]/g, (sign) => sign + PLAIN);
+
 // Codex has no option for "no tools", and `--sandbox read-only` still lets a command read every
 // file. These features are its tools, and what plugins and hooks add: those on by default, then
 // those a person can have turned on. An unknown name is an error, so each is one that 0.162.0
@@ -221,6 +227,8 @@ async function codexWithoutTools(who) {
 
 // Runs the program. Resolves with { message } or { error }.
 export async function write(who, text) {
+  // Copilot's `-p` adds no files by itself.
+  if (who.tool !== "copilot") text = withoutMentions(text);
   const args = who.tool === "codex"
     // No session kept. Read-only stays, under the tools being off (codexWithoutTools()).
     ? ["exec", "--model", who.model, "-c", 'model_reasoning_effort="low"', "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never"]
@@ -247,7 +255,7 @@ export async function write(who, text) {
       for (const name of Object.keys(listed)) args.push("--disable-mcp-server", name);
     }
     const r = await exec(who.tool, args, { cwd: home(), timeout: TIMEOUT });
-    const message = clean(r.stdout);
+    const message = clean(r.stdout.replaceAll(PLAIN, ""));
     if (r.code !== 0 || !message) {
       const said = r.stderr.split("\n").map((l) => l.trim()).filter(Boolean).pop();
       return { error: `${who.label} did not answer${said ? `: ${said.slice(0, 200)}` : ""}` };
