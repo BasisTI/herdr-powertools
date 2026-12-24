@@ -87,6 +87,8 @@ test("a signed-out Vibe replaces the saved reading and is checked every minute a
   state[MISTRAL_LOGIN] = now; // The helper reads the real clock.
   assert.equal(runs[0][0], "space.new");
   assert.equal(runs[0][1].machine, ""); // This computer, also while a remote space is shown.
+  // The program first: Herdr passes this to the person's shell, and fish and PowerShell have no program "exec".
+  assert.deepEqual(Array.from(runs[0][1].argv), ["vibe", "--setup"]);
   assert.equal(await poll(60_000), true);
   assert.equal(await poll(60_000), true);
   signedIn = true;

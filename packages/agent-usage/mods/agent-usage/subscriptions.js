@@ -569,11 +569,12 @@ export function beginCodexCheck(shared, setShared, machine = null) {
 // The time of the last sign-in started here. The sidebar then checks more often for a while.
 export const MISTRAL_LOGIN = "agent-usage.mistralLogin";
 
-// "exec" closes the tab when Vibe exits. An empty machine name is this computer, also while a
-// remote space is shown.
+// Only the program and its arguments: Herdr runs them through the person's shell, and fish and
+// PowerShell look for a program named "exec". So the space stays open, with a shell, when Vibe exits.
+// An empty machine name is this computer, also while a remote space is shown.
 export function logInToMistral(run, setShared, folder) {
   setShared(MISTRAL_LOGIN, Date.now());
-  run("space.new", { name: "Mistral sign-in", machine: "", folder, argv: ["exec", "vibe", "--setup"] });
+  run("space.new", { name: "Mistral sign-in", machine: "", folder, argv: ["vibe", "--setup"] });
 }
 
 // Status is about the actual attempt, independent of any previous quota the
