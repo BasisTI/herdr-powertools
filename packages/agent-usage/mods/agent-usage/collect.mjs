@@ -1629,8 +1629,11 @@ function keepAgy(file, transcripts, meta) {
 
 // Under the state lock, after the journal scan. Keep the summary's total, never the
 // part of it still without a reply: that part shrinks when a reply is recovered.
+// `seen` is that total at each scan that found more, `[time, in, out, cr]`, for vibeUnseen():
+// the newest of an hour, and always the first.
 // Adds the saved sessions whose folder is gone to `sessions`.
-function keepVibe(file, sessions) {
+function keepVibe(file, sessions, now) {
+  const hour = at => Math.floor(at / 3600_000);
   const kept = new Map(readState(file, () => ({ v: STATE_V, sessions: [] })).sessions.map(s => [s.id, s]));
   const present = new Set(sessions.map(s => s.id));
   for (const id of kept.keys()) {
@@ -1649,14 +1652,43 @@ function keepVibe(file, sessions) {
       else step.model ??= model;
     }
     if (!s.steps.size && !s.total) continue;
+    s.seen = [...old?.seen ?? []];
+    const last = s.seen.at(-1);
+    if (s.total && !(last && last[1] + last[2] + last[3] >= tokSum(s.total))) {
+      if (s.seen.length > 1 && hour(last[0]) === hour(now)) s.seen.pop();
+      s.seen.push([now, s.total.in, s.total.out, s.total.cr]);
+    }
     const steps = Array.from(s.steps, ([seq, m]) => [seq, m.ts, m.in, m.out, m.cr, m.model ?? null]).sort((a, b) => a[0] - b[0]);
-    const entry = { id: s.id, project: s.project, model: s.model, sub: s.sub, total: s.total, steps };
+    const entry = { id: s.id, project: s.project, model: s.model, sub: s.sub, total: s.total, seen: s.seen, steps };
     if (JSON.stringify(entry) !== JSON.stringify(old)) {
       kept.set(s.id, entry);
       changed = true;
     }
   }
   if (changed) writeAtomic(file, { v: STATE_V, sessions: [...kept.values()] });
+}
+
+// The tokens of a session that no known reply accounts for, by when they were used. Vibe deletes a
+// reply with its journal, about two turns later, so between two scans most of them are lost. What
+// the total gained between two scans was used between them: it gets the time of the first reply
+// known from there, or of the later scan. What was there at the first scan gets the session's start.
+function vibeUnseen({ total, seen, steps }) {
+  if (!total) return [];
+  const F = ['in', 'out', 'cr'];
+  const scans = seen?.length ? seen : [[Infinity, total.in, total.out, total.cr]];
+  const parts = scans.map(([at, ...sums], i) => {
+    const [from, ...before] = i ? scans[i - 1] : [-Infinity, 0, 0, 0];
+    const known = [...steps.values()].filter(m => m.ts > from && (m.ts <= at || i === scans.length - 1));
+    const part = { ts: i ? known.reduce((ts, m) => Math.min(ts, m.ts), at) : total.ts };
+    F.forEach((f, k) => { part[f] = known.reduce((left, m) => left - m[f], sums[k] - before[k]); });
+    return part;
+  });
+  // A total can be written after its reply was read: more replies than total then, and less in the
+  // next part. Take it from there, else from the part before, so that the sum stays the total's.
+  const move = (a, b) => { for (const f of F) if (a[f] < 0) { b[f] += a[f]; a[f] = 0; } };
+  for (let i = 0; i < parts.length - 1; i++) move(parts[i], parts[i + 1]);
+  for (let i = parts.length - 1; i > 0; i--) move(parts[i], parts[i - 1]);
+  return F.every(f => parts[0][f] >= 0) ? parts.filter(p => p.in + p.out + p.cr > 0) : [];
 }
 
 // ---------------------------------------------------------------- dev containers, through docker
@@ -2345,27 +2377,21 @@ class Collector {
     };
   }
 
-  vibeSessions(sources, stateDir) {
+  vibeSessions(sources, stateDir, now) {
     const sessions = (sources.find(s => s.agent === 'mistral')?.sessions ?? []).map(dir => this.vibeSession(dir));
     const file = stateDir && path.join(stateDir, 'mistral.json');
     if (file && (sessions.length || exists(file))) {
       try {
         fs.mkdirSync(stateDir, { recursive: true });
-        withLock(stateDir, () => keepVibe(file, sessions));
+        withLock(stateDir, () => keepVibe(file, sessions, now));
       } catch (e) {
         process.stderr.write(`collect: Vibe history not kept: ${e.message}\n`);
       }
     }
     for (const s of sessions) {
       const model = s.model ?? 'unknown';
-      // Vibe rotates journal segments. Assign only the missing tokens to the
-      // session's start, since the original reply times and counts are gone.
-      const prior = s.total && { ...s.total, model, count: 0, cw: 0 };
-      for (const step of s.steps.values()) {
-        step.model ??= model;
-        if (prior) for (const f of ['in', 'cr', 'out']) prior[f] -= step[f];
-      }
-      if (prior && tokSum(prior) > 0 && [prior.in, prior.out, prior.cr].every(n => n >= 0)) s.steps.set('prior', prior);
+      for (const step of s.steps.values()) step.model ??= model;
+      for (const [i, part] of vibeUnseen(s).entries()) s.steps.set(`unseen ${i}`, { ...part, model, count: 0, cw: 0 });
     }
     return sessions.filter(s => s.steps.size);
   }
@@ -4776,7 +4802,7 @@ async function main(argv) {
   const openCode = on('opencode') ? await readOpenCode(openCodeFile(home, !opt.home)) : null;
   const agy = on('agy') ? await readAgy(home, stateDir, now) : null;
   const res = finish(col, sources, home, now, on('claude') ? (folders) => readEvals(folders, stateDir) : null,
-    cpCache, openCode?.sessions, agy?.transcripts, on('mistral') ? col.vibeSessions(sources, stateDir) : []);
+    cpCache, openCode?.sessions, agy?.transcripts, on('mistral') ? col.vibeSessions(sources, stateDir, now) : []);
   const limits = on('claude') ? claudeLimits(home) : null;
   let codex = res.codexLimits;
   if (codex) {

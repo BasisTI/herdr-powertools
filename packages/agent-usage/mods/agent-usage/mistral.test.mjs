@@ -76,19 +76,91 @@ test('rotating a Vibe journal keeps saved replies on their day and recovers only
   const summary = inputTokens => fs.writeFileSync(path.join(dir, 'listing-summary.json'), JSON.stringify({
     entry: { session: { createdAt: now - 12 * day, tokenUsage: { inputTokens, cachedInputTokens: 30, outputTokens: 20 } } },
   }));
-  const collect = () => run(['--state', path.join(home, 'state')]);
+  const collect = (at = now) => run(['--state', path.join(home, 'state'), '--now', String(at)]);
   summary(80);
   const original = collect();
   assert.equal(original.rows.length, 1);
   fs.unlinkSync(file);
   assert.deepEqual(collect().rows, original.rows);
   summary(95);
-  const recovered = collect();
+  const recovered = collect(now + day);
   assert.equal(recovered.rows.length, 2);
-  const prior = recovered.rows.find(r => r.d < original.rows[0].d);
-  assert.deepEqual([prior.in, prior.cr, prior.out, prior.n], [15, 0, 0, 0]);
+  // Used after the first scan, so not on the session's first day.
+  const unseen = recovered.rows.find(r => r.d > original.rows[0].d);
+  assert.deepEqual([unseen.in, unseen.cr, unseen.out, unseen.n], [15, 0, 0, 0]);
   assert.equal(recovered.top[0].tok, 115);
-  assert.deepEqual(collect().rows, recovered.rows);
+  assert.deepEqual(collect(now + day).rows, recovered.rows);
+});
+
+test('Vibe tokens used between two scans count between them, though only the last reply is left', t => {
+  const { home, run } = fixture(t);
+  const root = path.join(home, '.vibe'), dir = path.join(root, 'logs', 'session', 'unified', 'demo');
+  const day = 86400000, minute = 60000, start = now - 12 * day;
+  let sequence = 0, tokens = 0;
+  // Vibe deletes the journal of the turn before.
+  const turns = (count, at) => {
+    for (let i = 0; i < count; i++) {
+      fs.rmSync(path.join(dir, 'journal'), { recursive: true, force: true });
+      fs.mkdirSync(path.join(dir, 'journal'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'journal', `${++sequence}.jsonl`), JSON.stringify({ type: 'core_input', sequence, payload: { input: {
+        determinism: { time_unix_ms: at + i * minute },
+        command: { type: 'completion_succeeded', result: { usage: { input_tokens: 8, cached_input_tokens: 3, output_tokens: 2 } } },
+      } } }) + '\n');
+    }
+    tokens += count;
+    fs.writeFileSync(path.join(dir, 'listing-summary.json'), JSON.stringify({ entry: { session: { createdAt: start,
+      tokenUsage: { inputTokens: 8 * tokens, cachedInputTokens: 3 * tokens, outputTokens: 2 * tokens } } } }));
+  };
+  // [replies, tokens] by day, oldest first.
+  const scan = at => {
+    const days = new Map();
+    for (const r of run(['--state', path.join(home, 'state'), '--now', String(at)]).rows) {
+      const sum = days.get(r.d) ?? [0, 0];
+      days.set(r.d, [sum[0] + r.n, sum[1] + r.in + r.cr + r.cw + r.out]);
+    }
+    return [...days].sort(([a], [b]) => a < b ? -1 : 1).map(([, sum]) => sum);
+  };
+
+  turns(10, start);
+  assert.deepEqual(scan(start + 20 * minute), [[1, 100]]);
+  turns(10, start + day);
+  assert.deepEqual(scan(start + day + 20 * minute), [[1, 100], [1, 100]]);
+  // Two scans in an hour, then none for a day.
+  turns(3, start + 2 * day);
+  assert.deepEqual(scan(start + 2 * day + 5 * minute), [[1, 100], [1, 100], [1, 30]]);
+  turns(3, start + 2 * day + 6 * minute);
+  assert.deepEqual(scan(start + 2 * day + 10 * minute), [[1, 100], [1, 100], [2, 60]]);
+  turns(5, start + 4 * day);
+  const all = [[1, 100], [1, 100], [2, 60], [1, 50]];
+  assert.deepEqual(scan(start + 4 * day + 20 * minute), all);
+  assert.deepEqual(scan(now), all);
+  fs.rmSync(root, { recursive: true });
+  assert.deepEqual(scan(now), all);
+});
+
+test('a Vibe total written after its reply was read keeps the sum and the days', t => {
+  const { home, run } = fixture(t);
+  const dir = path.join(home, '.vibe', 'logs', 'session', 'unified', 'demo');
+  const day = 86400000, start = now - 12 * day;
+  fs.mkdirSync(path.join(dir, 'journal'), { recursive: true });
+  const reply = (sequence, at, input_tokens) => fs.writeFileSync(path.join(dir, 'journal', `${sequence}.jsonl`),
+    JSON.stringify({ type: 'core_input', sequence, payload: { input: { determinism: { time_unix_ms: at },
+      command: { type: 'completion_succeeded', result: { usage: { input_tokens, output_tokens: 0 } } } } } }) + '\n');
+  const total = inputTokens => fs.writeFileSync(path.join(dir, 'listing-summary.json'),
+    JSON.stringify({ entry: { session: { createdAt: start, tokenUsage: { inputTokens, outputTokens: 0 } } } }));
+  const scan = at => run(['--state', path.join(home, 'state'), '--now', String(at)]).rows.map(r => [r.n, r.in]);
+
+  reply(1, start, 10);
+  total(10);
+  assert.deepEqual(scan(start + 1000), [[1, 10]]);
+  // The second reply is there, the total not yet.
+  reply(2, start + day, 40);
+  assert.deepEqual(scan(start + day + 1000), [[1, 10], [1, 40]]);
+  total(50);
+  assert.deepEqual(scan(start + 2 * day), [[1, 10], [1, 40]]);
+  // Five more tokens without a reply count after the last scan.
+  total(55);
+  assert.deepEqual(scan(start + 3 * day), [[1, 10], [1, 40], [0, 5]]);
 });
 
 test('a reply recovered after its session summary was saved moves its tokens to its own day', t => {
