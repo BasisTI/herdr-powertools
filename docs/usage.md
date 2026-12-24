@@ -44,7 +44,7 @@ Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-sett
 
 ### Subscriptions
 
-![Power Tools Settings showing the Claude, Codex, Copilot and Antigravity CLI limits with online checks off, and the omp section below](images/providers.webp)
+![Power Tools Settings showing the Claude, Codex, Copilot, Mistral Vibe and Antigravity CLI limits with online checks off, and the omp section below](images/providers.webp)
 
 - **Show** controls the sidebar and both views of Agent Usage. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. In the full dashboard, usage totals stay visible.
 - **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged. The **Check online** switch in the **omp** section is different: with it on, [omp contacts every service it has a login for](#omp), from this computer only.
