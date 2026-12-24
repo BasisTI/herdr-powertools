@@ -707,6 +707,18 @@ test("status distinguishes permissions and failed, pending and completed checks 
   assert.doesNotMatch(status(), /success|received|Checking/);
 });
 
+test("a failed check names the program that a person installs and signs in to", () => {
+  const state = {}, shared = key => state[key], set = (key, value) => { state[key] = value; };
+  const { checkStatus } = functionsFrom(new URL("settings-subscriptions.js", import.meta.url),
+    { ...subscriptions, shared }, ["checkStatus"]);
+  const named = registry.ONLINE_QUOTAS.map(provider => {
+    set(provider.key, true);
+    subscriptions.beginCheck(shared, set, provider.id)(null);
+    return checkStatus(provider, true, false, now).match(/Check that (.+) is installed/)?.[1];
+  });
+  assert.deepEqual(named.sort(), ["Antigravity CLI", "Claude Code", "Codex CLI", "Copilot CLI", "Mistral Vibe CLI"]);
+});
+
 test("linking shows the destination, warns about hidden rows and rechecks the cache before saving", () => {
   const other = { ...pi, account: "private-profile", at: now - 5000, fiveHour: claude.fiveHour };
   const target = quotaId(other);

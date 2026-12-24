@@ -60,7 +60,9 @@ function checkStatus(online, enabled, masked, now) {
     const status = pending ? "Checking…" : (c.signedOut ? "Signed out · checked" : c.ok == null ? "Check interrupted" : "No quota returned") + " " + age(c.started, now);
     return `${host} · ${status}${c.success ? " · last success " + age(c.success, now) : ""}`;
   });
-  if (retry) lines.push(`Check that ${online.id === "agy" ? online.name : online.method} is installed and signed in. Press R in Agent Usage to retry.`);
+  // What the person installs and signs in to: for these two, `method` is the command that is run.
+  const program = { agy: online.name, mistral: online.name + " CLI" }[online.id] ?? online.method;
+  if (retry) lines.push(`Check that ${program} is installed and signed in. Press R in Agent Usage to retry.`);
   return lines.join("\n");
 }
 

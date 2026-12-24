@@ -155,6 +155,8 @@ Your statusline and linked readings keep supplying the Claude row. If neither is
 
 This request is experimental. Anthropic may change or remove it, and the check then stops returning readings. We found no official statement from Anthropic about using it this way.
 
+Each check starts Claude Code for a moment. As in any session, it can then send its own [usage metrics and error reports](https://code.claude.com/docs/en/data-usage#telemetry-services) to Anthropic and to services that Anthropic uses. That page names the variables that turn them off. On macOS, a variable set only in your shell profile doesn’t reach a Herdr opened from the Dock or Finder.
+
 **Codex.** Each machine uses its own Codex CLI sign-in to ask for five-hour and weekly account limits through [Codex app-server](https://developers.openai.com/codex/app-server/). This requires a ChatGPT login. The check starts no conversation and reads no credentials. Apart from the check, Agent Usage reads the account ID from Codex CLI’s sign-in file, also in dev containers, and saves only a digest of it. That file holds your tokens too: nothing else from it is saved, shown, logged or sent. It keeps the latest readings separate from session history and Pi files.
 
 - Each machine appears as a separate **Codex CLI** source. Remote rows include the machine name. Link a source to the built-in Codex row or an independent Codex file only if both use the same subscription.
