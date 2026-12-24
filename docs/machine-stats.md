@@ -17,7 +17,7 @@ How busy each machine is, right under its name in the Spaces sidebar: CPU, GPU, 
 
 CPU, GPU, RAM and the disk each have an icon, a figure and a thin load bar under it; rest the pointer on one for its name. Power and temperature are at the right of the machine's name, on the line above. On a very narrow sidebar the four columns become two lines, CPU and GPU over RAM and the disk. A figure is plain until it is high. A load's bar is blue, and figure and bar turn magenta from 70% and bright magenta from 85%; the disk's bar is grey, and turns with its figure from 85% and 95%. A CPU, RAM or disk figure a machine can't read shows as `–`, and its column stays. The GPU column is left out without an NVIDIA GPU on Linux or Windows, and power and temperature are left out when the machine can't tell them, as on a Mac without macmon. CPU+GPU power is not what the machine draws from the wall: the board, memory, drives, fans and the power supply's loss come on top.
 
-On Linux and Windows with several NVIDIA GPUs, the row shows the average of the available loads. The temperature is the hottest GPU reading when available. GPU power is the sum across devices. If a device lacks a power reading, only CPU power can contribute to the header.
+On Linux and Windows with several NVIDIA GPUs, the row shows the average of the available loads. On Linux the temperature stays the CPU's when the machine can read it. Without it, and on Windows, it is the hottest GPU's. GPU power is the sum across devices. If a device lacks a power reading, only CPU power can contribute to the header.
 
 With only this computer there is no machine header in the sidebar, so the row comes under a "This computer" label of its own.
 

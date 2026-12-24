@@ -28,7 +28,7 @@ milli() { [ -r "$2" ] && awk -v k="$1" 'NF && $1 ~ /^-?[0-9]+$/ {printf "%s=%.1f
 nv() {
   command -v nvidia-smi >/dev/null 2>&1 || return 0
   nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,power.draw,name,clocks.gr,memory.used,memory.total,index --format=csv,noheader,nounits 2>/dev/null \
-    | awk -F', *' 'NF>=8 && $NF ~ /^[0-9]+[[:space:]]*$/ {print "nvcard="$0}'
+    | awk -F', *' 'NF>=8 && $NF ~ /^[0-9]+[ \r]*$/ {print "nvcard="$0}'
 }
 case "$(uname -s 2>/dev/null)" in
 Darwin)
@@ -395,8 +395,7 @@ export function parseSh(text) {
     out.gpu = gpu;
     out.gpuW = gpuW;
     Object.assign(more, details);
-    if (details.gpus && gpuTemp != null) temp = [gpuTemp, "GPU max"];
-    else if (temp[0] == null && gpuTemp != null) temp = [gpuTemp, "GPU"];
+    if (temp[0] == null && gpuTemp != null) temp = [gpuTemp, details.gpus ? "GPU max" : "GPU"];
   }
   let watts = parts(out.cpuW, out.gpuW);
   if (kv.macmon) {

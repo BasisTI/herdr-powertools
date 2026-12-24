@@ -914,6 +914,19 @@ test("Linux and Windows count each NVIDIA index once, including a busy GPU after
   }
 });
 
+test("with several GPUs the temperature stays the CPU's when it can be read, else the hottest GPU's", () => {
+  const cards = "nvcard=10, 60, 50, X, 300, 10, 8192, 0\nnvcard=90, 74, 200, X, 900, 20, 8192, 1\n";
+  const read = (sensor) => { const s = parseSh("os=linux\n" + sensor + cards); return [s.temp, s.tempFrom]; };
+  assert.deepEqual(read("cpu_temp=51.0\nzone_temp=45.0\n"), [51, "CPU"]);
+  assert.deepEqual(read("zone_temp=45.0\n"), [45, "CPU"]);
+  assert.deepEqual(read(""), [74, "GPU max"]);
+  assert.deepEqual(parseSh("os=linux\ncpu_temp=51.0\n" + cards).more.gpus.map((g) => g.gpuTemp), [60, 74]);
+});
+
+test("the shell script uses no character class that an old mawk doesn't know", () => {
+  assert.doesNotMatch(SH, /\[\[:/);
+});
+
 test("missing GPU readings do not lower the mean or give partial totals", () => {
   const g = parseNvidia("N/A, 41, [N/A], X, 210, N/A, 8192, 0\n80, N/A, 100, X, 900, 2048, 8192, 1");
   assert.equal(g.gpu, 80);
