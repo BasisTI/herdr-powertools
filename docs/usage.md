@@ -247,7 +247,7 @@ Saving recalculates the current weekly and monthly forecasts, including the time
 
 ## The year
 
-The calendar shows the last twelve months, busiest day, active days and longest streak. Separate bars show peak usage in earlier weeks and up to twelve earlier Copilot months. Bars turn amber at 85% and red at 100%.
+The calendar shows the last twelve months, busiest day, active days and longest streak. Separate bars show peak usage in up to six earlier weeks and up to twelve earlier Copilot months. A week without a record, for example because you didn’t use the agent, keeps an empty place with a thin line, so the rows of all agents show the same weeks. Bars turn amber at 85% and red at 100%.
 
 If Codex briefly reports a later reset and then returns to the original window, the temporary window is omitted. A dashed outline marks a week that ended early. Hover to see how long it lasted and how early it reset.
 
