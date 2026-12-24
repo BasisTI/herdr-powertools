@@ -46,7 +46,7 @@ Click **Settings** in Agent Usage or open [Power Tools Settings](powertools-sett
 ![Power Tools Settings showing the Claude, Codex, Copilot and Antigravity CLI limits with online checks off, and the omp section below](images/providers.webp)
 
 - **Show** controls the sidebar and both views of Agent Usage. Hidden readings still update. If you hide every available limit, **Manage subscriptions** takes you back here. In the full dashboard, usage totals stay visible.
-- **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged.
+- **Check online** allows an enabled CLI to contact its provider [here and on connected machines](#online-quota-checks). Hiding a limit leaves this permission unchanged. The **Check online** switch in the **omp** section is different: with it on, [omp contacts every service it has a login for](#omp), from this computer only.
 - **Additional sources** lists quota files and readings from Codex CLI and Copilot CLI found by the dashboard or sidebar. If a source is missing, press `r` in Agent Usage. For Pi, send a message first. Some replies contain no limits.
 
 #### Same account, one row
@@ -122,8 +122,8 @@ The extension only observes quota fields already present in responses. It makes 
 
 [omp](https://github.com/can1357/oh-my-pi) keeps its own record of each signed-in account’s limits. Agent Usage asks the installed `omp` for it on this computer: no extension, no sign-in of its own. Each Claude or ChatGPT account omp uses becomes a source under **Additional sources**, named **Claude · Omp** or **Codex · Omp**, and [joins the row of the same account](#same-account-one-row).
 
-- **Recorded limits** are on by default. They read the hourly snapshots omp already keeps (`omp usage --history`), so a reading can be up to an hour old. Nothing goes online. The snapshots also give the week’s chart its history from the window’s start, not just from the first reading.
-- **Online limits** are off by default. They ask omp for fresh limits (`omp usage`). omp may contact Anthropic or OpenAI with its own sign-in for this. If that fails, or omp is signed in to an account without a usable limit, the recorded limits are used. The widget asks online only while Herdr is active.
+- **Recorded limits** are on by default. They read the hourly snapshots omp already keeps (`omp usage --history`), so a reading can be up to an hour old. omp contacts no service for this. The exception is an omp that uses its own login server (an auth broker): it reads the snapshots from that server. The snapshots also give the week’s chart its history from the window’s start, not just from the first reading.
+- **Online limits** are off by default. They ask omp for fresh limits (`omp usage`). omp then contacts every service it has a login for, not only Anthropic and OpenAI. Examples are GitHub Copilot and Cursor. For some services it also uses an API key from its environment. omp has no option to contact fewer services. Each online check also loads your omp extensions, because they can add services. Agent Usage uses only the Claude and ChatGPT limits from the answer. If the online check fails, or omp is signed in to an account without a usable limit, the recorded limits are used. The widget asks online only while Herdr is active.
 - Recorded and online limits are each read at most once every five minutes, with a 15-second limit per run of omp. Turn either switch off in **Subscriptions → omp**. With **Recorded limits** off, omp’s sources go at the next refresh. After you sign an account out of omp, its source goes at the next successful online run. With recorded limits only it can stay for up to eight days, because omp’s record still names the account. You can hide it with **Show** until then. Connected machines are not asked.
 
 omp loads Pi extensions too. With the [Pi extension](#set-up-pi) installed for omp, its readings show as a separate **Pi** source that names no account. You don’t need both.
@@ -270,7 +270,7 @@ The default `keys.json` binds `cmd-shift-u` to `mod.open:agent-usage` in `global
 
 ## Where the figures come from
 
-By default the collector reads files on each machine. Only [online quota checks](#online-quota-checks) ask an enabled CLI to contact its provider.
+By default the collector reads files on each machine. Two kinds of optional checks go online. [Online quota checks](#online-quota-checks) ask an enabled CLI to contact its provider. [omp’s online limits](#omp) ask omp, which contacts every service it has a login for. If your omp uses its own login server, omp also reads its recorded limits from there.
 
 Tokens include input, output, cache writes and cache reads. Claude Code and OpenCode report costs. Agent Usage estimates Codex costs from its price table and other model costs from your [custom prices](#models). The ≈ symbol marks an estimate. Copilot charges appear in [credits or requests](#copilot-quota-and-charges).
 

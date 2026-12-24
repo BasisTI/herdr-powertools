@@ -21,7 +21,8 @@
 //   --agy-quota-network  allow `agy usage --json` to refresh quotas (may contact its backend)
 //   --agy-limits    only Agy's limits and limits.json: the sidebar's 5-minute poll
 //   --omp-quotas    write omp's recorded limits as quota files first (ompQuotas, at most every 5 minutes)
-//   --omp-quota-network  with --omp-quotas, ask omp for live limits (may contact the providers)
+//   --omp-quota-network  with --omp-quotas, ask omp for live limits (omp may contact every service
+//                   it has a login or an API key for)
 //   --no-omp-quotas  remove the quota files --omp-quotas wrote (ompOff)
 //
 // Environment:
@@ -934,9 +935,11 @@ async function refreshCodexQuota(home, customHome, fixedTime) {
 
 // omp keeps its own limits per provider and account: its readings become quota files,
 // quotas/omp-<provider>-<acct12>.json, which readQuotas() then reads like any other. Live
-// (`omp usage --json`, which may ask the providers) only with --omp-quota-network, else the
-// hourly snapshots omp has recorded (`--history`), which never leave the machine. A failed live
-// read falls back to them in the same run.
+// (`omp usage --json`) only with --omp-quota-network, else the hourly snapshots omp has recorded
+// (`--history`), which asks no service, only omp's own login server (its auth broker) when it uses
+// one. A failed live read falls back to them in the same run. For a live read omp loads the
+// person's extensions and asks every service it has a login or an API key for, not only the two
+// used here. Its `--provider` filters the answers, not the requests (omp 19.8.14).
 const OMP_MS = 15_000;
 const OMP_BYTES = 16 << 20; // 8 days of hourly snapshots of one account can take half a MiB
 const OMP_EVERY = 5 * 60_000; // both views poll more often: omp runs at most this often per mode
