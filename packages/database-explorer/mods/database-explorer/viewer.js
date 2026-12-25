@@ -1,12 +1,14 @@
 import { div, svg } from "gpui-kit";
 import { EditorState, Editor, InputState, h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
-import { focused, shared, setShared, theme, window as app } from "herdr";
+import { focused, settings, shared, setShared, theme, window as app } from "herdr";
 import { alias, MASK, privateCell, privateConnection, privateType } from "./privacy.js";
 import { cancel, request } from "./client.js";
 import {
   cellText,
   columnWidths,
   describe,
+  environment,
+  readOnly,
   exportPage,
   inspect,
   numeric,
@@ -213,6 +215,11 @@ export class Viewer {
     const { Conn, Schema, Table, Page, Sort, Filter, pending, version } = tab;
     const payload = { Conn, Schema, Table, Page, Sort, Filter, Action, SQL };
     if (Action === "apply") {
+      if (readOnly(Conn)) {
+        tab.pending = null;
+        tab.error = "This connection is read-only";
+        return;
+      }
       if (!pending || pending.sql !== selection(tab.editor)) {
         tab.pending = null;
         tab.message = "";
@@ -235,7 +242,7 @@ export class Viewer {
       try {
         const r = await request(payload, task);
         if (!this.tabs.includes(tab) || (version !== tab.version && Action !== "apply")) return;
-        if (r.Write && Action === "run" && !shared("names.hidden") && this.active() && this.current === tab)
+        if (!readOnly(Conn) && r.Write && Action === "run" && !shared("names.hidden") && this.active() && this.current === tab)
           tab.pending = { ...r, sql: SQL };
         if (r.Columns) {
           grid = answer(r, Action, Page, Sort, Filter);
@@ -446,6 +453,7 @@ export class Viewer {
   where(t, tab, hidden) {
     const c = tab.Conn;
     const d = hidden ? privateConnection(c) : describe(c);
+    const env = hidden ? null : environment(c, settings().dark);
     const schema = hidden && tab.Schema ? alias("schema", tab.Schema) : tab.Schema;
     const next = () => svg(CHROME("chevron-right")).size(10).flex_none().text_color(t.dim);
     const el = h_flex()
@@ -458,13 +466,15 @@ export class Viewer {
       .text_size(11.5)
       .text_color(t.muted)
       .tooltip(d.full + (schema ? " · " + schema : ""))
-      .child(svg(ICON("database")).size(12).flex_none().text_color(t.dim))
+      .child(svg(ICON("database")).size(12).flex_none().text_color(env?.color ?? t.dim))
+      .when(Boolean(env), (el) => el.child(div().flex_none().text_color(env.color).font_medium().child(env.label)))
+      .when(!hidden && readOnly(c), (el) => el.child(div().flex_none().child("Read only")))
       .child(div().flex_none().child(d.engine))
       .child(next())
       .child(div().flex_shrink(1).min_w(0).truncate().text_color(t.foreground).child(d.name));
     if (schema) el.child(next()).child(div().flex_shrink(1).min_w(0).truncate().child(schema));
     if (hidden) return el;
-    const rest = [d.where && "127.0.0.1" + d.where, c.User && "user " + c.User, d.from].filter(Boolean).join(" · ");
+    const rest = [c.Name && c.Database, d.where?.startsWith(":") ? "127.0.0.1" + d.where : d.where, c.User && "user " + c.User, d.from].filter(Boolean).join(" · ");
     return el.child(div().flex_1().min_w(20).truncate().text_right().text_color(t.dim).child(rest));
   }
 
