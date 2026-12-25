@@ -76,13 +76,59 @@ export function unclaimed(notes, savedOf) {
   return notes.filter((n) => !savedOf(n.space).some((c) => secretOf(c) === n.entry));
 }
 
+export const LOCAL = "127.0.0.1";
+export const ENVIRONMENTS = [["local", "Local"], ["staging", "Staging"], ["production", "Production"]];
+export const localHost = (host = LOCAL) => [LOCAL, "localhost", "::1"].includes(host.toLowerCase());
+export const readOnly = (c) => c.ReadOnly ?? (!localHost(c.Host) || ["staging", "production"].includes(c.Environment));
+export const publishedHere = (saved, found) => localHost(saved.Host) && saved.Host !== "::1" && saved.Port === found.Port;
+
+// Keep labels next to the colors. Orange and yellow share a palette slot in some themes.
+export function environment(c, dark) {
+  const key = c.Environment ?? "local";
+  const label = ENVIRONMENTS.find(([id]) => id === key)?.[1] ?? "Remote";
+  const colors = dark
+    ? { local: "#4ade80", staging: "#fb923c", production: "#f87171" }
+    : { local: "#14733b", staging: "#ae4b00", production: "#bb2525" };
+  return { label, color: colors[key] };
+}
+
+// A server name only. The helper also validates the IP or DNS name before dialing.
+function validHost(host) {
+  if (!host || host.length > 253) return false;
+  if (host.includes(":")) {
+    const parts = host.split("::");
+    const groups = parts.flatMap((p) => (p ? p.split(":") : []));
+    return (parts.length === 1 ? groups.length === 8 : parts.length === 2 && groups.length < 8) &&
+      groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g));
+  }
+  return host.split(".").every((s) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(s));
+}
+
 // The connection the form describes, from `base` and its fields. A typed password goes to a
 // new entry so a discarded edit cannot overwrite the saved password. An empty field keeps what is there.
-export function connection(base, [Database, User, port, password], mint) {
+export function connection(base, [Database, User, port, password, host, name = ""], mint, original = base) {
   const Port = Number(port);
   if (!Database || !User || !Number.isInteger(Port) || Port < 1 || Port > 65535)
     throw Error("Enter database, user and port");
-  return { ...base, Database, User, Port, Secret: password ? mint() : base.Secret || "" };
+  const conn = { ...base, Database, User, Port };
+  if (host !== undefined) {
+    const Host = host.trim().toLowerCase();
+    const Name = name.trim();
+    if (!validHost(Host)) throw Error("Enter a hostname or IP address without a port");
+    if (Name.length > 80) throw Error("Use at most 80 characters for the connection name");
+    const remote = !localHost(Host);
+    const Environment = base.Environment ?? (remote ? null : "local");
+    if (!ENVIRONMENTS.some(([id]) => id === Environment) || (remote && Environment === "local"))
+      throw Error("Choose Staging or Production for a remote server");
+    // The live form changes as the person types. Only the stored endpoint owns the old password.
+    const moved = (original.Host ?? LOCAL) !== Host || original.Port !== Port || original.Engine !== base.Engine;
+    if (!password && secretOf(original) && moved)
+      throw Error("Enter the password again for the new server address");
+    Object.assign(conn, { Host, Name, Environment, TLS: remote || Boolean(base.TLS) });
+    conn.ReadOnly = readOnly(conn);
+  }
+  conn.Secret = password ? mint() : base.Secret || "";
+  return conn;
 }
 
 // The engines as they are called. The values stay sqlite, mysql, mariadb and postgres.
@@ -100,13 +146,15 @@ export function describe(c) {
   }
   // Docker names a container with a slash before it.
   const from = c.Source && c.Source !== "Host" ? c.Source.replace(/^\//, "") : "";
-  const where = ":" + c.Port;
+  const host = c.Host ?? LOCAL;
+  const where = (host === LOCAL ? "" : host.includes(":") ? "[" + host + "]" : host) + ":" + c.Port;
   return {
-    name: c.Database || from || engine,
+    name: c.Name || c.Database || from || engine,
     engine,
     where,
     from: c.Database ? from : "",
-    full: [engine, c.Database || "no database yet", "127.0.0.1" + where, c.User && "user " + c.User, from]
+    full: [c.Environment, c.Name, engine, c.Database || "no database yet", (host === LOCAL ? LOCAL : "") + where,
+      c.User && "user " + c.User, c.TLS && "TLS", readOnly(c) && "Read only", from]
       .filter(Boolean)
       .join(" · "),
   };
@@ -302,7 +350,7 @@ export const SESSION = {
 };
 const ENGINES = ["sqlite", "mysql", "mariadb", "postgres"];
 const MODES = ["data", "structure", "indexes", "relations"];
-const TEXTS = { Engine: 16, Database: 1024, Source: 256, User: 256, Secret: 256 };
+const TEXTS = { Engine: 16, Database: 1024, Source: 256, User: 256, Secret: 256, Host: 253, Name: 80, Environment: 10 };
 
 const text = (v, max) => (typeof v === "string" && v.length <= max ? v : null);
 // What a text takes of the total: its length escaped twice, in the session and in the store.
@@ -316,10 +364,15 @@ function descriptor(c) {
   for (const [k, v] of Object.entries(c)) {
     if (k === "Port") {
       if (!Number.isInteger(v) || v < 0 || v > 65535) return null;
+    } else if (k === "TLS" || k === "ReadOnly") {
+      if (typeof v !== "boolean") return null;
     } else if (!Object.hasOwn(TEXTS, k)) continue;
     else if (text(v, TEXTS[k]) == null) return null;
     out[k] = v;
   }
+  if (out.Host !== undefined && !validHost(out.Host)) return null;
+  if (out.Environment !== undefined && !ENVIRONMENTS.some(([id]) => id === out.Environment)) return null;
+  if (!localHost(out.Host) && (!out.TLS || !out.Environment || out.Environment === "local")) return null;
   return ENGINES.includes(out.Engine) && out.Database ? out : null;
 }
 

@@ -1,6 +1,6 @@
 # Database Explorer
 
-Browse the current space’s local SQL databases in a panel and inspect tables or run queries in a zoomable pane.
+Browse the current space’s local and remote SQL databases in a panel and inspect tables or run queries in a zoomable pane.
 
 ![Database Explorer](preview.png)
 
@@ -8,7 +8,7 @@ Browse the current space’s local SQL databases in a panel and inspect tables o
 
 The right panel is drawn as the Git, Files and Search panels beside it: no frame of its own inside the layout's `sheet` node, a 32 px header with the title in medium 12.5 px text, then three 24 px icon buttons with tooltips (look again, add a server, open a SQLite file). Elsewhere it has a 10 px rounded frame and a 42 px header with a line under it. Under the header: a 28 px filter field with a search glass, then the connections under two dim 11 px headings, SAVED and FOUND. A connection is a 26 px row: a chevron, a neutral database glyph (accent when open), the database or file name, then the engine by name (SQLite, MySQL, MariaDB, PostgreSQL), the port and who found it in dim 11 px text, the whole in a tooltip, and a ⋯ button on a saved one. An open connection lists New SQL query and its tables in 24 px rows with a table or view icon. The table the pane shows has the selected background, medium text and an accent icon.
 
-The server form has a small heading, the engines as a segmented control (MySQL, MariaDB, PostgreSQL), each field under its name in muted 11 px text (Database, then User beside an 84 px Port, then Password), and Cancel and a solid Connect or Save at the end. With no connection the panel says what it is for and offers both ways to add one.
+The scrollable server form has a small heading, the engines as a segmented control (MySQL, MariaDB, PostgreSQL), each field under its name in muted 11 px text (optional connection name, Host beside an 84 px Port, Environment, access mode, TLS, Database, User and Password), and Cancel and a solid Connect or Save at the end. With no connection the panel says what it is for and offers both ways to add one.
 
 The pane has a 36 px strip of tabs as the editor's: each tab is one 26 px unit with a table or query icon, its title and a close button on the shown tab and under the pointer, then a + button for a new query. Under it a 28 px line says where the tab is: database glyph, engine, database, schema, with small chevrons between them and the address and user dim at the right end. A table tab has a segmented control (Data, Structure, Indexes, Relations) and a filter row. An SQL tab has a 145 px editor in the terminals' font, then Run (solid), Validate, Explain and, at the right end, History: one query a 22 px line in the terminals' font, the whole text in its tooltip. The status line is 28 px or more. Use theme colors only, 12.5 px text, 24 px buttons with 6 px corners, and 13 px text in 27 px rows in the grid.
 
@@ -25,6 +25,8 @@ Reuse the database pane in this tab. Keep each table’s sort and filter. Select
 Show or hide the panel with the tab bar's Databases button or Ctrl+Cmd+D, and show it from the command palette's Databases entry. Enter in the filter field applies the filter, and Enter in the server form connects. Cmd+Enter in the SQL editor (Ctrl+Enter on Windows and Linux) does what Run does: a write only opens its review, and the key does nothing while a review is open. Enter never executes a write. A click on a cell gives the grid the keyboard: the arrows move the highlighted cell and scroll it into view, Enter or Space opens or closes its value, Escape closes it, Cmd+C copies the original value.
 
 Bring the pane's tabs back after a restart: table tabs with their view, sort and filter, query tabs with their SQL, and the last 20 successful queries. Send no request for a tab until it is shown, and none for a query tab until it is edited or a button is pressed.
+
+Show the environment in the list and pane as text and color. Use green for Local, orange for Staging and red for Production. Hide it with the other connection details when names are hidden. Require verified TLS for remote hosts. Start Staging and Production connections in read-only mode and enforce it in the helper. Show the actual host and database when reviewing writes. Preserve older loopback connections.
 
 Filter tables in the helper, over every table, 250 ms after typing stops. Click ⋯ on a saved connection, or right-click it, for Edit and Forget. Mark in the panel's list the table that is the shown tab of the pane in the Herdr tab looked at, and drop the mark when that pane or tab goes. Confirm Forget in a dialog, then delete the connection’s keyring password. While a request runs, keep every control and the previous grid in place, dimmed, and show a spinner with Cancel in the status line. Show errors in the blocked color: under the editor, under a table’s toolbars, or under the connection’s row.
 

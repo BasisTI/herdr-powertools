@@ -7,6 +7,9 @@ import {
   connection,
   connections,
   describe,
+  environment,
+  publishedHere,
+  readOnly,
   exportPage,
   inspect,
   numeric,
@@ -473,4 +476,50 @@ test("the panel marks the table the pane of the Herdr tab looked at shows, on th
   assert.equal(shownTable(shown, { ...at, conn: null }), null);
   // Another connection, though its table has the same name.
   assert.equal(shownTable(shown, { ...at, conn: { ...conn, Database: "/work/other.sqlite" } }), null);
+});
+
+test("remote connections require an environment, default to verified TLS and read-only, and survive restart", () => {
+  const fields = ["books", "reader", "5432", "", " DB.EXAMPLE.ORG ", "Catalog"];
+  const base = { Engine: "postgres", Source: "Host" };
+  assert.throws(() => connection(base, fields), /Choose/);
+  const c = connection({ ...base, Environment: "staging" }, fields);
+  assert.equal(c.Host, "db.example.org");
+  assert.equal(c.TLS, true);
+  assert.equal(c.ReadOnly, true);
+  assert.equal(describe(c).name, "Catalog");
+  for (const detail of ["Catalog", "books", "db.example.org:5432", "staging", "TLS", "Read only"])
+    assert.ok(describe(c).full.includes(detail));
+  assert.equal(publishedHere(c, { Port: 5432 }), false);
+  assert.equal(publishedHere(server, { Port: 3306 }), true);
+  assert.equal(readOnly(server), false);
+  const writable = connection({ ...c, ReadOnly: false }, fields);
+  assert.equal(writable.ReadOnly, false);
+  assert.equal(writable.TLS, true);
+  const stored = sessionOf([{ Conn: c, title: "Query 1", SQL: "SELECT 1" }], 0, 1, [{ Conn: writable, SQL: "SELECT 1" }]);
+  const restored = sessionFrom(JSON.stringify(stored));
+  assert.deepEqual(restored.tabs[0].Conn, c);
+  assert.deepEqual(restored.history[0].Conn, writable);
+  for (const change of [{ ReadOnly: "false" }, { TLS: false }, { Environment: "local" }, { Host: "a,b" }]) {
+    const bad = { ...stored.tabs[0], Conn: { ...c, ...change } };
+    assert.equal(sessionOf([bad], 0, 1, []).tabs.length, 0);
+  }
+});
+
+test("the environment also marks a local tunnel, and addresses cannot redirect saved passwords", () => {
+  const c = { ...server, Environment: "production" };
+  const form = ["shop", "app", "3306", ""];
+  const saved = connection(c, [...form, "127.0.0.1"]);
+  assert.equal(saved.ReadOnly, true);
+  assert.equal(saved.TLS, false);
+  assert.equal(saved.Secret, c.Secret);
+  assert.throws(() => connection(c, [...form, "other.example.org"]), /password again/);
+  for (const host of ["", "a,b", "a/b", "example.org:5432", "[::1]", "a..b", "user@host"])
+    assert.throws(() => connection(c, [...form, host]), /hostname/);
+  const ipv6 = connection({ ...c, Secret: "" }, [...form, "2001:db8::1"]);
+  assert.equal(describe(ipv6).where, "[2001:db8::1]:3306");
+  for (const dark of [true, false]) {
+    const labels = [sqlite, { Environment: "staging" }, c].map((conn) => environment(conn, dark));
+    assert.deepEqual(labels.map((l) => l.label), ["Local", "Staging", "Production"]);
+    assert.equal(new Set(labels.map((l) => l.color)).size, 3);
+  }
 });
