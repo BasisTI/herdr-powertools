@@ -33,7 +33,7 @@ The panel's header has three buttons. Hover one to read what it does.
 
 **Read only** is the default for Staging and Production. The helper rejects writes before connecting. Choose **Allow writes** to enable the usual review and confirmation steps. Existing local connections retain their settings. After editing a connection, close and reopen its tabs. Open and restored tabs keep their original endpoint and access mode.
 
-**TLS** is mandatory for remote hosts. Use a name on the certificate and a CA trusted by the driver. An IP address needs a matching IP certificate entry. PostgreSQL uses verify-full and MySQL and MariaDB use verified TLS. Local connections (127.0.0.1, localhost mapped to 127.0.0.1, or ::1) can opt into **Verify TLS**. If the panel asks you to rebuild herdr-db, install the matching helper using the setup instructions above.
+**Verify TLS** is the default for remote hosts. Choose **TLS off** for an individual legacy server only when needed. This leaves queries and results unencrypted. A failed certificate check never switches TLS off. Changing the host restores its default. Reopen existing tabs after saving. Use a name on the certificate and a CA trusted by the driver. An IP address needs a matching IP certificate entry. PostgreSQL uses verify-full and MySQL and MariaDB use verified TLS. Local connections (127.0.0.1, localhost mapped to 127.0.0.1, or ::1) can opt into **Verify TLS**. If the panel asks you to rebuild herdr-db, install the matching helper using the setup instructions above.
 
 The connections you added are listed under **Saved**, and the ones found running under **Found**. A row shows the database (or a SQLite file's name), then its engine and port in dimmer text. A found service that has no database yet is called by its container. Hover a row for the whole of it. Click a row to open or fold it.
 
@@ -56,6 +56,14 @@ Select a cell to inspect text, JSON or serialized PHP arrays and scalar values i
 After a click on a cell the grid takes keys. The arrows move the highlight and scroll it into view. **Enter** or **Space** opens or closes the value, **Escape** closes it, and **Cmd+C** copies the original value. Click a cell again after a menu or dialog has been open.
 
 Zoom the pane from its header. Click **New SQL query** under a connection, or **+** after the pane's tabs, and use a selection or the whole editor. **Cmd+Enter** in the editor does what **Run** does. Results are limited to 100 rows and 512 KiB of values. Use LIMIT and OFFSET for more. A page whose values pass 512 KiB is not cut: it fails with an error. Select fewer columns or rows then, or leave the widest columns out. Requests time out after 15 seconds. While one runs, the previous result stays dimmed and a spinner with **Cancel** shows under the editor or the table toolbar. Errors appear there in red. Cancellation is best effort. Check the database before retrying an interrupted write.
+
+## SQL suggestions
+
+Start typing a keyword, function or name, type a dot after an alias, or press **Ctrl+Space**. The list below the editor shows matching schemas, tables, views and columns with their types. Use **↑** and **↓** to choose, then **Enter**, **Tab** or a click to insert. **Esc** dismisses the list. Outside the list, Enter adds a line and Tab indents. Accepting a function puts the caret between its parentheses.
+
+Try typing `b.` after SELECT in `SELECT  FROM books AS b`. The editor reads the FROM and JOIN clauses on either side of the caret. Use a schema prefix to distinguish tables with the same name. The parser handles simple aliases. Nested queries, CTEs and custom search paths may need an explicit name. Keywords and common functions come from local lists for each engine.
+
+The first metadata request loads tables and views in pages. Columns load on demand for referenced tables. These suggestions are cached in the pane by connection. Use the refresh icon beside **Explain** after a schema change or a failed lookup. The helper requests metadata only for completion. The normal SQL validation on pause still applies. Rebuild the helper when upgrading. Up to 150 matches are offered at once. Type more of the name to narrow the list.
 
 ## Tabs and history
 
@@ -86,6 +94,10 @@ Use trusted databases and SQL. Read-only transactions cannot isolate external si
 | Key | What it does |
 |---|---|
 | Ctrl+Cmd+D | Show or hide the Databases panel. `ctrl-cmd-d` in `global`, run by the Power Tools tab bar |
+| Ctrl+Space in SQL | Request suggestions |
+| Up / Down in suggestions | Change the selection |
+| Enter or Tab in suggestions | Insert the selected text |
+| Escape in suggestions | Dismiss suggestions |
 | Cmd+Enter in the SQL editor | Run, as the button. `cmd-enter` in the section `mod:database-explorer > Input` |
 | Enter in the filter field | Apply the filter |
 | Enter in the server form | Connect or Save |

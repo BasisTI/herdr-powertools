@@ -93,7 +93,7 @@ See who needs you and what each agent is working on. Group agents by priority or
 
 ![Local database pane](docs/images/database-explorer.webp)
 
-Browse SQLite files and local or remote MySQL, MariaDB and PostgreSQL servers. Remote connections start read-only and verify TLS certificates. Check SQL and preview supported writes before confirming. [Build the helper and connect](docs/database-explorer.md).
+Browse SQLite files and local or remote MySQL, MariaDB and PostgreSQL servers. Remote connections start read-only and verify TLS certificates by default. Check SQL and preview supported writes before confirming. [Build the helper and connect](docs/database-explorer.md).
 
 ### Git Panel
 

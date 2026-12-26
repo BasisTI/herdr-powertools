@@ -124,7 +124,7 @@ export function connection(base, [Database, User, port, password, host, name = "
     const moved = (original.Host ?? LOCAL) !== Host || original.Port !== Port || original.Engine !== base.Engine;
     if (!password && secretOf(original) && moved)
       throw Error("Enter the password again for the new server address");
-    Object.assign(conn, { Host, Name, Environment, TLS: remote || Boolean(base.TLS) });
+    Object.assign(conn, { Host, Name, Environment, TLS: base.TLS ?? remote });
     conn.ReadOnly = readOnly(conn);
   }
   conn.Secret = password ? mint() : base.Secret || "";
@@ -154,7 +154,7 @@ export function describe(c) {
     where,
     from: c.Database ? from : "",
     full: [c.Environment, c.Name, engine, c.Database || "no database yet", (host === LOCAL ? LOCAL : "") + where,
-      c.User && "user " + c.User, c.TLS && "TLS", readOnly(c) && "Read only", from]
+      c.User && "user " + c.User, c.TLS ? "TLS" : c.TLS === false && "TLS off", readOnly(c) && "Read only", from]
       .filter(Boolean)
       .join(" · "),
   };
@@ -372,7 +372,7 @@ function descriptor(c) {
   }
   if (out.Host !== undefined && !validHost(out.Host)) return null;
   if (out.Environment !== undefined && !ENVIRONMENTS.some(([id]) => id === out.Environment)) return null;
-  if (!localHost(out.Host) && (!out.TLS || !out.Environment || out.Environment === "local")) return null;
+  if (!localHost(out.Host) && (out.TLS === undefined || !out.Environment || out.Environment === "local")) return null;
   return ENGINES.includes(out.Engine) && out.Database ? out : null;
 }
 

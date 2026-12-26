@@ -492,6 +492,13 @@ test("remote connections require an environment, default to verified TLS and rea
   assert.equal(publishedHere(c, { Port: 5432 }), false);
   assert.equal(publishedHere(server, { Port: 3306 }), true);
   assert.equal(readOnly(server), false);
+  const legacy = connection({ ...c, TLS: false }, fields);
+  assert.equal(legacy.TLS, false);
+  assert.equal(legacy.ReadOnly, true);
+  assert.ok(describe(legacy).full.includes("TLS off"));
+  const session = sessionOf([{ Conn: legacy, title: "Legacy", SQL: "" }], 0, 1, []);
+  assert.deepEqual(sessionFrom(JSON.stringify(session)).tabs[0].Conn, legacy);
+  assert.equal(connection({ ...legacy, TLS: true }, fields).TLS, true);
   const writable = connection({ ...c, ReadOnly: false }, fields);
   assert.equal(writable.ReadOnly, false);
   assert.equal(writable.TLS, true);
@@ -499,7 +506,7 @@ test("remote connections require an environment, default to verified TLS and rea
   const restored = sessionFrom(JSON.stringify(stored));
   assert.deepEqual(restored.tabs[0].Conn, c);
   assert.deepEqual(restored.history[0].Conn, writable);
-  for (const change of [{ ReadOnly: "false" }, { TLS: false }, { Environment: "local" }, { Host: "a,b" }]) {
+  for (const change of [{ ReadOnly: "false" }, { TLS: "false" }, { Environment: "local" }, { Host: "a,b" }]) {
     const bad = { ...stored.tabs[0], Conn: { ...c, ...change } };
     assert.equal(sessionOf([bad], 0, 1, []).tabs.length, 0);
   }

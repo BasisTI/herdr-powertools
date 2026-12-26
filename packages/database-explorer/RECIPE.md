@@ -18,6 +18,8 @@ The grid's header is 40 px: each column's name over its type in dim 10.5 px text
 
 ## How it behaves
 
+Show SQL suggestions below the editor on a prefix, a dot or Ctrl+Space. List keywords, engine functions, schemas, tables, views and typed columns, resolving simple FROM and JOIN aliases. Cache metadata per connection in memory and offer refresh beside Explain. While the list is open, use Up and Down to select, Enter or Tab to insert, and Escape to dismiss. Keep Run separate. Suppress suggestions inside comments, strings and Hide Names.
+
 While shared `names.hidden` is true, use stable made-up names across the panel and pane. Mask data cells and the open value with six dots, keep row counts, common types and key marks, and hide connection details, SQL, history, filters and error text. Cover tooltips and open dialogs too. Allow browsing and copying the originals. Block connection changes and SQL commands, including shortcuts, and discard pending write reviews.
 
 Reuse the database pane in this tab. Keep each table’s sort and filter. Select a value to inspect it under the grid, and select it again to close it. Keep the header in place while rows scroll down, and in line with the columns while the grid scrolls across. Count a table’s rows apart from the page, once per filter, and add the total when it comes. Label reused totals as last count. Invalidate counts after Execute. Leave the total out when counting fails. Validate SQL on pause and before running. An edit during Execute must leave its outcome visible. Show the exact statement and target before executing any write. Require the table name for DROP TABLE and TRUNCATE.
@@ -26,7 +28,7 @@ Show or hide the panel with the tab bar's Databases button or Ctrl+Cmd+D, and sh
 
 Bring the pane's tabs back after a restart: table tabs with their view, sort and filter, query tabs with their SQL, and the last 20 successful queries. Send no request for a tab until it is shown, and none for a query tab until it is edited or a button is pressed.
 
-Show the environment in the list and pane as text and color. Use green for Local, orange for Staging and red for Production. Hide it with the other connection details when names are hidden. Require verified TLS for remote hosts. Start Staging and Production connections in read-only mode and enforce it in the helper. Show the actual host and database when reviewing writes. Preserve older loopback connections.
+Show the environment in the list and pane as text and color. Use green for Local, orange for Staging and red for Production. Hide it with the other connection details when names are hidden. Default remote hosts to verified TLS. Offer TLS off per connection and flag unencrypted remote connections in the form and pane. Start Staging and Production connections in read-only mode and enforce it in the helper. Show the actual host and database when reviewing writes. Preserve older loopback connections.
 
 Filter tables in the helper, over every table, 250 ms after typing stops. Click ⋯ on a saved connection, or right-click it, for Edit and Forget. Mark in the panel's list the table that is the shown tab of the pane in the Herdr tab looked at, and drop the mark when that pane or tab goes. Confirm Forget in a dialog, then delete the connection’s keyring password. While a request runs, keep every control and the previous grid in place, dimmed, and show a spinner with Cancel in the status line. Show errors in the blocked color: under the editor, under a table’s toolbars, or under the connection’s row.
 

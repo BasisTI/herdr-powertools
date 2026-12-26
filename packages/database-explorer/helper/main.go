@@ -26,7 +26,7 @@ type Connection struct {
 	Engine, Database, User, Source, Secret string
 	Port                                   int
 	Host, Name, Environment                string
-	TLS                                    bool
+	TLS                                    *bool
 	ReadOnly                               *bool
 }
 type Request struct {
@@ -81,8 +81,13 @@ func (c Connection) address() (string, error) {
 	return net.JoinHostPort(host, strconv.Itoa(c.Port)), nil
 }
 
-// Never fall back to plaintext when connecting off the loopback interface.
-func (c Connection) secure() bool { return c.TLS || !c.local() }
+// A missing choice retains the original defaults. Never retry a failed TLS handshake in plaintext.
+func (c Connection) secure() bool {
+	if c.TLS != nil {
+		return *c.TLS
+	}
+	return !c.local()
+}
 
 func (c Connection) open(write bool) (*sql.DB, error) {
 	if c.Engine == "sqlite" {
