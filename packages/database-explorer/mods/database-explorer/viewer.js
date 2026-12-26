@@ -1,3 +1,4 @@
+import { Picker, bindPicker } from "./picker.js";
 import { div, svg } from "gpui-kit";
 import { EditorState, Editor, InputState, h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { focused, settings, shared, setShared, theme, window as app } from "herdr";
@@ -8,6 +9,7 @@ import {
   columnWidths,
   describe,
   environment,
+  localHost,
   readOnly,
   exportPage,
   inspect,
@@ -58,6 +60,7 @@ export class Viewer {
   // Made in init: the stored session is read here, and never after an await.
   constructor(props, cx) {
     this.props = props;
+    this.picker = new Picker(this);
     this.tabs = [];
     this.count = 0;
     this.serial = 0;
@@ -104,8 +107,15 @@ export class Viewer {
     tab.editor = EditorState.new({ language: "sql", value: SQL, soft_wrap: true, ...code() });
     // Whether the SQL has the keyboard: the Run key acts only then (run()).
     tab.editor.on("focus", () => void (tab.typing = true));
-    tab.editor.on("blur", () => void (tab.typing = false));
-    tab.editor.on("change", (_, cx) => this.edited(tab, cx));
+    tab.editor.on("blur", (_, cx) => {
+      tab.typing = false;
+      if (this.current === tab) this.picker.clear();
+      cx.notify();
+    });
+    tab.editor.on("change", (_, cx) => {
+      this.edited(tab, cx);
+      this.picker.changed(tab, cx);
+    });
     return tab;
   }
 
@@ -211,7 +221,10 @@ export class Viewer {
     const first = tab.resumed;
     tab.resumed = false;
     this.dirty = true;
-    if (!automatic) tab.version = {};
+    if (!automatic) {
+      this.picker?.clear();
+      tab.version = {};
+    }
     const { Conn, Schema, Table, Page, Sort, Filter, pending, version } = tab;
     const payload = { Conn, Schema, Table, Page, Sort, Filter, Action, SQL };
     if (Action === "apply") {
@@ -359,7 +372,12 @@ export class Viewer {
     this.uncount(item);
     for (const state of [item.editor, item.filter, item.typed, item.cell, item.scroll, item.across]) state?.release();
     this.tabs.splice(this.tabs.indexOf(item), 1);
-    if (this.current === item) this.current = this.tabs.at(-1);
+    if (this.current === item) {
+      this.picker.clear();
+      this.current = this.tabs.at(-1);
+    }
+    if (item.editor && !this.tabs.some((t) => t.editor && JSON.stringify(t.Conn) === JSON.stringify(item.Conn)))
+      this.picker.cache.delete(JSON.stringify(item.Conn));
     this.dirty = true;
   }
 
@@ -468,6 +486,8 @@ export class Viewer {
       .tooltip(d.full + (schema ? " · " + schema : ""))
       .child(svg(ICON("database")).size(12).flex_none().text_color(env?.color ?? t.dim))
       .when(Boolean(env), (el) => el.child(div().flex_none().text_color(env.color).font_medium().child(env.label)))
+      .when(!hidden && c.TLS === false && c.Host && !localHost(c.Host),
+        (el) => el.child(div().flex_none().text_color(t.blocked).child("TLS off")))
       .when(!hidden && readOnly(c), (el) => el.child(div().flex_none().child("Read only")))
       .child(div().flex_none().child(d.engine))
       .child(next())
@@ -593,7 +613,7 @@ export class Viewer {
     // another view moves nothing until that view is there.
     const rest = (el) => el.opacity(busy ? 0.5 : 1);
     const hidden = Boolean(shared("names.hidden"));
-    if (hidden) tab.pending = null;
+    if (hidden) { tab.pending = null; this.picker?.clear(); }
     const { pending, grid: g } = tab;
     root.child(this.tabStrip(t, tab, hidden)).child(this.where(t, tab, hidden));
     // One spot, always there: the running request and its Cancel, else what went wrong, else
@@ -606,9 +626,11 @@ export class Viewer {
     else if (tab.message) say(tab.message, t.muted);
     if (tab.editor && hidden) root.child(status);
     else if (tab.editor) {
-      root
-        .child(div().flex_none().border_t(1).border_b(1).border_color(t.border).child(Editor.new(tab.editor).h(145)))
-        .child(status);
+      bindPicker(cx);
+      const editor = div().flex_none().border_t(1).border_b(1).border_color(t.border);
+      root.child(this.picker.wrap(editor, tab).child(Editor.new(tab.editor).h(145)));
+      if (this.picker.menu) root.child(this.picker.list(tab, t));
+      if (!this.picker.menu || busy) root.child(status);
       if (!pending) {
         const run = (action) => (cx) => this.load(tab, cx, action, selection(tab.editor));
         const tools = rest(bar("actions"))
@@ -623,6 +645,13 @@ export class Viewer {
           .child(
             button("Explain", "Explain", run("explain"), { ...still, tip: "Ask for the plan, without running it" }),
           )
+          .child(icon("refresh-sql", ICON("refresh"), "Refresh SQL suggestions (Ctrl+Space to complete)", (cx) => {
+            tab.editor.focus();
+            cx.spawn(async (cx) => {
+              await cx.sleep(0);
+              this.picker.start(tab, cx, true, true);
+            });
+          }, still))
           .child(div().flex_1())
           .child(
             button("history", "History", () => (tab.history = !tab.history), {

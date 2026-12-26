@@ -153,7 +153,12 @@ func TestServerAddresses(t *testing.T) {
 		if addr, err := c.address(); err != nil || addr != tt.addr || c.secure() != !tt.local || c.readOnly() != !tt.local {
 			t.Fatalf("host %q: %q, %v, TLS %v, read only %v", tt.host, addr, err, c.secure(), c.readOnly())
 		}
-		c.TLS = true
+		enabled := false
+		c.TLS = &enabled
+		if c.secure() {
+			t.Fatal("explicit TLS off ignored")
+		}
+		enabled = true
 		if !c.secure() {
 			t.Fatal("explicit TLS ignored")
 		}

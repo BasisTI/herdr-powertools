@@ -438,10 +438,11 @@ export default class Explorer extends View {
       })))
       .child(h_flex().child(segmented("access", [[true, "Read only"], [false, "Allow writes"]],
         readOnly(c), (value) => { c.ReadOnly = value; })))
-      .child(remote
-        ? div().text_size(11.5).text_color(t.muted).child("TLS required · Verify server certificate and name")
-        : h_flex().child(segmented("tls", [[false, "TLS off"], [true, "Verify TLS"]],
-          Boolean(c.TLS), (value) => { c.TLS = value; })))
+      .child(h_flex().child(segmented("tls", [[false, "TLS off"], [true, "Verify TLS"]],
+        c.TLS ?? remote, (value) => { c.TLS = value; })))
+      .when(remote && c.TLS === false, (el) => el.child(
+        div().text_size(11.5).text_color(t.blocked).child("TLS off. Queries and results are not encrypted."),
+      ))
       .child(named(0))
       .child(named(1))
       .child(named(3))

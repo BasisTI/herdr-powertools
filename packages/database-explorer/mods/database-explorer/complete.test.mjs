@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { context, sources, suggestions, tableKey } from "./complete.js";
+import { Catalog } from "./catalog.js";
+
+const books = { schema: "public", name: "books", kind: "Table" };
+const authors = { schema: "library", name: "authors", kind: "View" };
+const tables = [books, authors];
+const fields = new Map([
+  [tableKey(books), [["id", "integer"], ["title", "text"], ["First Name", "text"]]],
+  [tableKey(authors), [["id", "integer"], ["author", "varchar"]]],
+]);
+const at = (s, engine = "postgres", manual = false) => context(s.replace("|", ""), s.indexOf("|"), engine, manual);
+const list = (s, engine, manual) => suggestions(at(s, engine, manual), tables, fields);
+const inserts = (...args) => list(...args).map((r) => r.insert);
+
+test("manual or typed completion with UTF-16 offsets and a suffix", () => {
+  assert.equal(at("s|"), null);
+  assert.ok(inserts("s|", "postgres", true).includes("SELECT"));
+  assert.ok(inserts("se|").includes("SELECT"));
+  const sql = "SELECT '😀', b.ti|tle FROM books b";
+  const { start, end } = at(sql);
+  assert.equal(sql.replace("|","").slice(start, end), "title");
+  assert.equal(list(sql)[0].detail, "text · b");
+});
+
+test("respect statement boundaries, quotes, literal text, comments, numbers and case", () => {
+  for (const sql of ["-- sel|", "/* sel| */", "SELECT 'isn''t se|'", 'SELECT "se|"', "SELECT 42.|", "$tag$se|$tag$"])
+    assert.equal(at(sql), null, sql);
+  assert.equal(at("#sel|", "mysql"), null);
+  assert.deepEqual(inserts("SELECT 1 FROM books b; SELECT b.|"), []);
+  assert.deepEqual(inserts('SELECT B.fi| FROM "public"."books" AS b'), ['"First Name"']);
+  assert.deepEqual(inserts("SELECT b.fi| FROM books b", "mysql"), ["`First Name`"]);
+});
+
+test("schema, view, table and alias suggestions use the FROM and JOIN to the right", () => {
+  assert.ok(inserts("select * from li|").includes("library."));
+  assert.deepEqual(inserts("select * from library.|"), ["authors"]);
+  assert.deepEqual(inserts("select * from au|"), ["library.authors"]);
+  assert.equal(list("select * from bo|")[0].kind, "Table");
+  assert.equal(list("select * from library.au|")[0].kind, "View");
+  const from = " FROM books b LEFT JOIN library.authors AS a ON b.id=a.id";
+  assert.deepEqual(inserts("SELECT a.|" + from), ["id", "author"]);
+  assert.deepEqual(inserts("SELECT b.t|" + from), ["title"]);
+  assert.deepEqual(inserts("SELECT id|" + from).slice(0, 2), ["b.id", "a.id"]);
+  assert.deepEqual(inserts("SELECT * FROM books WHERE ti|"), ["title"]);
+  assert.deepEqual(inserts("SELECT public.books.ti|"), ["title"]);
+  assert.deepEqual(sources(at("SELECT b.| FROM books AS b"), tables), [{ ...books, alias: "b" }]);
+});
+
+test("function templates avoid duplicate parentheses and respect the dialect", () => {
+  assert.equal(list("SELECT coun|")[0].back, 1);
+  assert.deepEqual(inserts("SELECT coun|(id)"), ["COUNT"]);
+  assert.ok(inserts("SELECT date_tr|").includes("DATE_TRUNC()"));
+  assert.ok(!inserts("SELECT date_tr|", "mysql").includes("DATE_TRUNC()"));
+  for (const db of ["mysql","mariadb"]) assert.ok(inserts("SELECT ifnu|", db).includes("IFNULL()"));
+  assert.ok(inserts("SELECT strf|","sqlite").includes("STRFTIME()"));
+});
+
+test("metadata requests coalesce, page and cache only the referenced tables", async () => {
+  const calls = [], conn = { Engine:"postgres", Database:"demo" };
+  const cache = new Catalog(conn, async (payload) => {
+    assert.equal(payload.Conn, conn);
+    assert.ok(!("SQL" in payload));
+    calls.push([payload.Action, payload.Page]);
+    if (payload.Action === "tables") return payload.Page
+      ? { Rows:[["library", "authors", "VIEW"]] }
+      : { Rows:[["public", "books", "BASE TABLE"]], More:true };
+    assert.equal(payload.Table, "books");
+    return { Rows:[["id","integer"]] };
+  });
+  const load = () => cache.fetch(at("SELECT b.| FROM books b"), () => true);
+  await Promise.all([load(), load()]);
+  await load();
+  assert.deepEqual(calls, [["tables",0],["tables",1],["columns",0]]);
+  assert.deepEqual(cache.tables, tables);
+  assert.deepEqual(cache.columns.get(tableKey(books)), [["id","integer"]]);
+});
+
+test("no retry storm after failed metadata or further pages after dismissal", async () => {
+  let n = 0;
+  const ctx = at("SELECT * FROM bo|");
+  const unavailable = new Catalog({}, async () => { n++; throw Error("offline"); });
+  await unavailable.fetch(ctx, () => true);
+  await unavailable.fetch(ctx, () => true);
+  assert.equal(n, 1);
+  assert.equal(unavailable.errors.size, 1);
+  let active = true;
+  const stopped = new Catalog({}, async () => { active = false; return { Rows:[["x","y","VIEW"]], More:true }; });
+  await stopped.fetch(ctx, () => active);
+  assert.equal(stopped.tables, null);
+});
+
+test("a second connection with the same table name has an independent catalog", async () => {
+  const request = async ({ Conn, Action }) => ({
+    Rows: Action === "tables" ? [["public", "books", "BASE TABLE"]] : [[Conn.Database, "text"]],
+  });
+  const ctx = at("SELECT b.| FROM books b");
+  for (const Database of ["first", "second"]) {
+    const c = new Catalog({ Database }, request);
+    await c.fetch(ctx, () => true);
+    assert.deepEqual(suggestions(ctx, c.tables, c.columns).map((r) => r.label), [Database]);
+  }
+});
