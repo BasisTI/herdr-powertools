@@ -18,6 +18,8 @@ The grid's header is 40 px: each column's name over its type in dim 10.5 px text
 
 ## How it behaves
 
+List PostgreSQL schemas with object counts. Under each schema, or directly under other connections, show collapsible Tables and Views with counts. Load each group on demand and page it separately. Search all accessible objects even when collapsed, show qualified PostgreSQL matches in one list and restore the tree when cleared.
+
 Show SQL suggestions below the editor on a prefix, a dot or Ctrl+Space. List keywords, engine functions, schemas, tables, views and typed columns, resolving simple FROM and JOIN aliases. Cache metadata per connection in memory and offer refresh beside Explain. While the list is open, use Up and Down to select, Enter or Tab to insert, and Escape to dismiss. Keep Run separate. Suppress suggestions inside comments, strings and Hide Names.
 
 While shared `names.hidden` is true, use stable made-up names across the panel and pane. Mask data cells and the open value with six dots, keep row counts, common types and key marks, and hide connection details, SQL, history, filters and error text. Cover tooltips and open dialogs too. Allow browsing and copying the originals. Block connection changes and SQL commands, including shortcuts, and discard pending write reviews.
