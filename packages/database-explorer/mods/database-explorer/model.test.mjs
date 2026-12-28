@@ -140,6 +140,8 @@ test("an edit uses a new entry only when a password is typed", () => {
     ["shop", "app", "x", ""],
   ])
     assert.throws(() => connection(saved, bad, mint), /Enter database, user and port/);
+  // The form marks the fields that are wrong.
+  assert.throws(() => connection(saved, ["", "app", "x", ""], mint), { fields: [0, 2] });
 });
 
 test("only the selected SQL runs", () => {
@@ -524,9 +526,10 @@ test("the environment also marks a local tunnel, and addresses cannot redirect s
     assert.throws(() => connection(c, [...form, host]), /hostname/);
   const ipv6 = connection({ ...c, Secret: "" }, [...form, "2001:db8::1"]);
   assert.equal(describe(ipv6).where, "[2001:db8::1]:3306");
-  for (const dark of [true, false]) {
-    const labels = [sqlite, { Environment: "staging" }, c].map((conn) => environment(conn, dark));
+  {
+    const theme = { ansi2: "#00ff00", ansi3: "#ffff00", ansi1: "#ff0000" };
+    const labels = [sqlite, { Environment: "staging" }, c].map((conn) => environment(conn, theme));
     assert.deepEqual(labels.map((l) => l.label), ["Local", "Staging", "Production"]);
-    assert.equal(new Set(labels.map((l) => l.color)).size, 3);
+    assert.deepEqual(labels.map((l) => l.color), [theme.ansi2, "#ff8000", theme.ansi1]);
   }
 });

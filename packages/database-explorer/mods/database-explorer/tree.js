@@ -22,16 +22,17 @@ export function listItems(root, postgres) {
   const items = [];
   function leaves(node, indent) {
     if (!node.rows) return;
-    node.rows.forEach((table, index) => items.push({ table, indent, id: (node.id ?? "match") + "-" + index }));
+    node.rows.forEach((table, index) => items.push({ table, indent, id: (node.id ? node.id + "-" : "table") + index }));
     if (!node.rows.length) items.push({ note: node.filter ? "No tables or views match" : "No objects", indent });
     links(node, indent);
   }
   function links(node, indent) {
     const label = node.label?.toLowerCase() ?? (node.filter ? "matches" : "schemas");
-    if (node.page) items.push({ node, page: node.page - 1, indent, label: "Previous " + label });
-    if (node.more) items.push({ node, page: node.page + 1, indent, label: "More " + label });
+    const prefix = node.id ? node.id + "-" : "";
+    if (node.page) items.push({ node, id: prefix + "prev", or: prefix + "more", page: node.page - 1, indent, label: "Previous " + label });
+    if (node.more) items.push({ node, id: prefix + "more", or: prefix + "prev", page: node.page + 1, indent, label: "More " + label });
   }
-  if (root.filter) leaves(root, 27);
+  if (root.action === "tables") leaves(root, 27);
   else if (root.schemas) {
     if (!root.schemas.length) items.push({ note: "No tables or views", indent: 27 });
     for (const schema of root.schemas) {

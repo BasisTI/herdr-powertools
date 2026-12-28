@@ -83,12 +83,18 @@ export const readOnly = (c) => c.ReadOnly ?? (!localHost(c.Host) || ["staging", 
 export const publishedHere = (saved, found) => localHost(saved.Host) && saved.Host !== "::1" && saved.Port === found.Port;
 
 // Keep labels next to the colors. Orange and yellow share a palette slot in some themes.
-export function environment(c, dark) {
+export function environment(c, t) {
   const key = c.Environment ?? "local";
   const label = ENVIRONMENTS.find(([id]) => id === key)?.[1] ?? "Remote";
-  const colors = dark
-    ? { local: "#4ade80", staging: "#fb923c", production: "#f87171" }
-    : { local: "#14733b", staging: "#ae4b00", production: "#bb2525" };
+  // Blend the theme's yellow and red for an orange staging indicator.
+  const orange = key === "staging" && t.ansi3 && t.ansi1
+    ? "#" + [1, 3, 5].map((i) => {
+        const yellow = parseInt(t.ansi3.slice(i, i + 2), 16);
+        const red = parseInt(t.ansi1.slice(i, i + 2), 16);
+        return Math.round((yellow + red) / 2).toString(16).padStart(2, "0");
+      }).join("")
+    : t.ansi3;
+  const colors = { local: t.ansi2, staging: orange, production: t.ansi1 };
   return { label, color: colors[key] };
 }
 
@@ -108,8 +114,9 @@ function validHost(host) {
 // new entry so a discarded edit cannot overwrite the saved password. An empty field keeps what is there.
 export function connection(base, [Database, User, port, password, host, name = ""], mint, original = base) {
   const Port = Number(port);
-  if (!Database || !User || !Number.isInteger(Port) || Port < 1 || Port > 65535)
-    throw Error("Enter database, user and port");
+  const bad = [!Database, !User, !Number.isInteger(Port) || Port < 1 || Port > 65535];
+  const fields = [0, 1, 2].filter((i) => bad[i]);
+  if (fields.length) throw Object.assign(Error("Enter database, user and port"), { fields });
   const conn = { ...base, Database, User, Port };
   if (host !== undefined) {
     const Host = host.trim().toLowerCase();

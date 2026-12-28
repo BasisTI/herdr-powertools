@@ -127,7 +127,7 @@ export class Picker {
 
   wrap(el, tab) {
     if (this.menu && !this.current(this.menu.job)) this.clear();
-    el.id("sql-editor").key_context(this.menu ? "DbSuggest" : "DbSql")
+    el.key_context(this.menu ? "DbSuggest" : "DbSql")
       .on_action(command("run"), (_, cx) => this.viewer.run(cx))
       .on_action(command(trigger), (_, cx) => this.key(tab, trigger, cx))
       .on_key_up((_, cx) => {
@@ -159,6 +159,6 @@ export class Picker {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(item.detail)));
     }
     return box.child(h_flex().h(18).px(7).items_center().justify_between().text_color(t.dim).text_size(10.5)
-      .child("↑ ↓  Choose    Enter / Tab  Insert    Esc  Close").child((index + 1) + " / " + rows.length));
+      .child("↑ ↓  choose    Enter / Tab  insert    Esc  close").child((index + 1) + " / " + rows.length));
   }
 }
