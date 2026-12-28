@@ -1,3 +1,4 @@
+import { rootPage, fill, listItems } from "./tree.js";
 import { randomUUID } from "crypto";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
@@ -65,7 +66,7 @@ export default class Explorer extends View {
     this.deleting = new Set();
     this.cleared = new Set();
     this.settled = new Set();
-    this.search = InputState.new({ placeholder: "Filter tables" });
+    this.search = InputState.new({ placeholder: "Filter tables and views" });
     this.search.on("change", (_, cx) => this.refilter(cx));
     this.fields = FIELDS.map((name) => InputState.new({ placeholder: name === "Password" ? "Optional" : "" }));
     this.fields[3].set_masked(true);
@@ -295,41 +296,59 @@ export default class Explorer extends View {
   stop() {
     cancel(this.task);
     this.task = null;
+    this.wanted = this.listing?.filter ?? null;
   }
 
   // Folds the open connection. Not called close(): that name is Herdr's, for a copy that goes.
   shut() {
     this.stop();
-    this.active = this.tables = null;
+    this.active = this.tree = this.listing = null;
+    this.wanted = null;
   }
 
-  // One page of the tables whose name contains the filter. What is listed stays, dimmed,
-  // until the answer comes. A newer request drops this one's answer and its error.
-  connect(c, cx, page = 0) {
+  connect(c, cx) {
     if (!c.Database) return this.edit(c);
     if (this.active !== c) this.shut();
     this.active = c;
     this.stop();
-    const task = (this.task = {});
-    const Filter = (this.wanted = this.search.value().trim());
-    this.work(
-      cx,
-      async (live) => {
-        try {
-          const r = await request({ Action: "tables", Conn: c, Page: page, Filter }, task);
-          if (!live() || this.task !== task) return;
-          this.tables = r.Rows || [];
-          this.more = r.More;
-          this.page = page;
-          this.filter = Filter;
-        } catch (e) {
-          if (this.task === task && !task.cancelled) throw e;
-        } finally {
-          if (this.task === task) this.task = null;
-        }
-      },
-      c,
-    );
+    const filter = this.search.value().trim();
+    if (!filter && this.tree) {
+      this.error = null;
+      this.wanted = "";
+      this.listing = this.tree;
+      return;
+    }
+    this.fetchPage(rootPage(filter), 0, cx);
+  }
+
+  // Keep the last good page on screen until the selected branch or search is ready.
+  fetchPage(node, page, cx) {
+    const c = this.active;
+    if (this.search.value().trim() !== (node.filter ?? "")) return this.connect(c, cx);
+    this.stop();
+    this.wanted = node.filter ?? "";
+    const task = this.task = {};
+    const payload = { Action: node.action, Conn: c, Page: page, Schema: node.schema, Filter: node.filter };
+    this.work(cx, async (live) => {
+      try {
+        const r = await request(payload, task);
+        if (!live() || this.task !== task) return;
+        fill(node, page, r);
+        if (node.action === "schemas") this.tree = node;
+        if (node.label) node.open = true;
+        else this.listing = node;
+      } catch (e) {
+        if (this.task === task && !task.cancelled) throw e;
+      } finally {
+        if (this.task === task) this.task = null;
+      }
+    }, c);
+  }
+
+  toggleBranch(node, cx) {
+    if (this.task || !node.count) return;
+    if (node.action && !node.rows) this.fetchPage(node, 0, cx);
+    else node.open = !node.open;
   }
 
   open(table) {
@@ -557,20 +576,51 @@ export default class Explorer extends View {
     const pane = panes().some((p) => p.tab === at?.tab && p.mod === MOD);
     const shown = shownTable(shared("database.shown"), { space: this.space, tab: at?.tab, conn: c, pane });
     const tables = v_flex().opacity(this.task ? 0.5 : 1);
-    (this.tables || []).forEach((table, j) => {
+    if (!this.listing) {
+      if (!this.task) out.push(button("retry", "Retry", (cx) => this.connect(c, cx)));
+      return out;
+    }
+    const pg = c.Engine === "postgres";
+    for (const item of listItems(this.listing, pg)) {
+      const { table, branch, indent } = item;
+      if (branch) {
+        const label = branch.label ?? (this.hidden ? alias("schema", branch.schema) : branch.schema);
+        const symbol = branch.label ? ICON(branch.action === "only-views" ? "view" : "table") : CHROME("folder");
+        const enabled = branch.count && !this.task;
+        tables.child(h_flex().id(branch.id).h(25).flex_none().pl(indent).pr(9).gap(6).items_center().rounded(6)
+          .tooltip(label)
+          .when(Boolean(enabled), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+            .on_click((_, cx) => { this.toggleBranch(branch, cx); cx.notify(); }))
+          .child(svg(CHROME(branch.open ? "chevron-down" : "chevron-right")).size(11).flex_none()
+            .text_color(t.dim).opacity(branch.count ? 1 : 0))
+          .child(svg(symbol).size(13).flex_none().text_color(branch.open ? t.accent : t.muted))
+          .child(div().flex_1().min_w(0).truncate().text_color(branch.count ? t.foreground : t.dim).child(label))
+          .child(div().text_size(11).text_color(t.dim).child(String(branch.count))));
+        continue;
+      }
+      if (item.note) {
+        tables.child(div().pl(indent).py(5).text_color(t.dim).child(item.note));
+        continue;
+      }
+      if (item.node) {
+        const id = (item.node.id ?? "root") + "-page-" + item.page;
+        tables.child(h_flex().pl(indent).flex_none().child(button(id, item.label,
+          (cx) => this.fetchPage(item.node, item.page, cx), { still: Boolean(this.task) })));
+        continue;
+      }
       const view = table[2].toLowerCase() === "view";
       const schema = this.hidden ? alias("schema", table[0] ?? "") : table[0];
       const name = this.hidden ? alias("table", table[1]) : table[1];
-      const title = (c.Engine === "postgres" ? schema + "." : "") + name;
+      const title = (pg ? schema + "." : "") + name;
       const on = Boolean(shown) && shown[0] === (table[0] ?? "") && shown[1] === table[1];
       tables.child(
         h_flex()
-          .id("table" + j)
+          .id(item.id)
           .h(24)
           .flex_none()
           .w_full()
           .min_w(0)
-          .pl(27)
+          .pl(indent)
           .pr(8)
           .gap(7)
           .items_center()
@@ -585,34 +635,9 @@ export default class Explorer extends View {
             cx.notify();
           })
           .child(svg(ICON(view ? "view" : "table")).size(12).flex_none().text_color(on ? t.accent : t.dim))
-          .child(div().flex_1().min_w(0).truncate().when(on, (e) => e.font_medium()).child(title)),
+          .child(div().flex_1().min_w(0).truncate().when(on, (e) => e.font_medium()).child(this.listing.filter ? title : name)),
       );
-    });
-    const note = (text) => div().flex_none().pl(27).pr(8).py(5).text_size(12).text_color(t.dim).child(text);
-    const turn = (id, text, page) =>
-      div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .h(24)
-        .pl(27)
-        .pr(8)
-        .items_center()
-        .rounded(6)
-        .text_size(11)
-        .text_color(t.dim)
-        .cursor_pointer()
-        .hover((s) => s.text_color(t.foreground))
-        .active((s) => s.bg(t.selected))
-        .on_click((_, cx) => {
-          // A filter typed since the list came is a new list: it starts on its first page.
-          this.connect(c, cx, this.search.value().trim() === this.filter ? page : 0);
-          cx.notify();
-        })
-        .child(text);
-    if (this.tables && !this.tables.length) tables.child(note(this.filter ? "No tables match" : "No tables"));
-    if (this.tables && this.page) tables.child(turn("prev", "Previous tables", this.page - 1));
-    if (this.tables && this.more) tables.child(turn("more", "More tables", this.page + 1));
+    }
     out.push(tables);
     return out;
   }
@@ -734,7 +759,7 @@ export default class Explorer extends View {
           },
         ),
       );
-    const list = v_flex().id("connections").flex_1().min_h(0).px(5).pb(5).overflow_y_scrollbar();
+    const list = v_flex().id(this.listing?.filter ? "matches" : "connections").flex_1().min_h(0).px(5).pb(5).overflow_y_scrollbar();
     // Saved by the person, then found running: each part under its own small heading.
     const part = (name, tip, items, from) => {
       if (!items.length) return;
