@@ -19,7 +19,7 @@ Open **Power Tools Settings…** from the palette. Tab and Shift-Tab move focus.
 
 Enable, disable and reorder apps, edit a custom launcher or restore presets after confirmation. Pick the script folder with the system picker. Change the timeout by 5 minutes a press, and by 1 below 5. Save each press and use it for future jobs.
 
-The **Settings…** button in either Agent Usage view opens its section directly. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
+The **Settings…** button in either Agent Usage view opens its section directly. For Vibe sign-in, close Settings and the view that opened it so the local sign-in space is visible. Show the same setup instructions, quota sources, account confirmations and online status as standalone Agent Usage. Keep **Show**, **Check online** and agent collection independent. Offer one weekly schedule across agents, with multiple active periods and days off. Preserve price drafts when switching models, tabs or sections until the dialog closes.
 
 ## Built from
 

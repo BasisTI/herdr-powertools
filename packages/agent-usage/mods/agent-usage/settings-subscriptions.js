@@ -1,5 +1,5 @@
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, home, run, shared, setShared, window as app } from "herdr";
+import { appHome, closeOverlay, home, run, shared, setShared, window as app } from "herdr";
 import { QUOTA_AGENTS, ONLINE_QUOTAS, OMP_QUOTAS, OMP_QUOTA_NETWORK, agentOn } from "./usage-agents.js";
 import { settingsSources, ONLINE_CHECKS, copilotTarget, hostName, HIDDEN_QUOTAS, QUOTA_LINKS, quotaPrefs, quotaId, subscriptionName, linkTargets, sourceGroups, cliId, isCli, isCodexCli, pollReadings, pollNative, logInToMistral } from "./subscriptions.js";
 import { simpleMode } from "./usage-mode.js";
@@ -212,7 +212,9 @@ export function subscriptionSettings(view, t, cx) {
       if (status) detail += "\n" + status;
       if (a.id === "mistral" && prefs.mistralSignedOut) {
         actions.push(button(t, "mistral-login", "Log in", () => {
-          run("overlay.close"); // This dialog would cover the sign-in.
+          // Settings and the Agent Usage dialog beneath it would cover the sign-in space.
+          if (view.overlay) closeOverlay(view.overlay);
+          if (view.usageOverlay) closeOverlay(view.usageOverlay);
           logInToMistral(run, setShared, home());
         }));
       }

@@ -48,7 +48,7 @@ export default class PowerToolsSettings extends View {
     this.birthday = InputState.new({ value: this.birthdayBase, placeholder: "17 May" });
     this.birthday.on("submit", (_e, cx) => this.saveBirthday(cx));
     this.usage = new UsageSettings();
-    this.usage.init(this.section === "usage" ? p : {}, cx, this.handle);
+    this.usage.init(this.section === "usage" ? p : { overlay: this.overlay }, cx, this.handle);
     this.usage.helpers = { claude: false, pi: false, simple: false, forecast: false, mistral: false };
     this.doc = apps.readApps(null);
     if (!checking()) {

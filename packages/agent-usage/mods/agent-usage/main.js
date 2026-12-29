@@ -1273,6 +1273,7 @@ export default class Usage extends View {
     this.settingsOpened = true;
     const mod = this.hasSettings ? SETTINGS_MOD : "agent-usage";
     const route = this.hasSettings ? { section: "usage" } : { role: "settings" };
+    if (this.overlay) route.usageOverlay = this.overlay;
     openOverlay({ mod, kind: "dialog", width: 880, props: { ...route, tab, ...target } });
   }
 

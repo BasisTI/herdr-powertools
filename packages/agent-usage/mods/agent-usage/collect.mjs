@@ -3657,13 +3657,13 @@ function claudeReading(c, at) {
 // The other accounts' readings (claudeLimits()'s `others`) as subscription sources, like a local
 // quota file's: both views then group, link, hide and chart them as any source. Taken out of
 // `limits` with the history step's `obs`, for printing.
-function claudeSources(limits) {
+function claudeSources(limits, now) {
   const { others = [] } = limits ?? {};
   if (limits) {
     delete limits.obs;
     delete limits.others;
   }
-  const live = (w) => w && Number.isFinite(w.resets);
+  const live = (w) => w && Number.isFinite(w.resets) && w.resets > now;
   return others.filter((o) => live(o.week) || live(o.fiveHour)).map(({ acct, plan, at, week, fiveHour, weeks }) => ({
     v: 1, source: 'code', provider: 'claude', at, account: (plan ?? acct).slice(0, 12), acct, ...(plan && { plan }),
     ...(live(week) && { week }), ...(live(fiveHour) && { fiveHour }), weeks,
@@ -4736,7 +4736,7 @@ async function main(argv) {
   // The quota sources printed: the files', and Claude Code's of its other accounts.
   const printedQuotas = (claude) => {
     const { quotas = [], ...rest } = localQuotas();
-    const sources = claudeSources(claude);
+    const sources = claudeSources(claude, rest.quotasAt ?? now);
     if (!quotaDir || !sources.length) return localQuotas();
     const own = new Set(sources.map(quotaKey));
     return { ...rest, quotas: [...sources, ...quotas.filter((q) => !own.has(quotaKey(q)))] };

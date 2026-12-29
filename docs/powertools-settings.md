@@ -29,4 +29,6 @@ These choices follow you across layouts. On the first use of the updated Power T
 | [Models](usage.md#models) | Classify third-party models and set prices. **Resume draft** restores unfinished prices while Settings stays open, including models opened from a saved dashboard. |
 | [Forecast](usage.md#forecast) | Set daily hours, breaks and days off for all agents. |
 
+For Mistral Vibe, **Log in** closes Settings and any Agent Usage dialog that opened it. The [sign-in space](usage.md#online-quota-checks) opens on this computer.
+
 **Show** only changes visibility. Claude, Codex, Copilot, Mistral Vibe and Antigravity each have a separate **Check online** switch, off by default. Enabling one allows that CLI to contact its provider here and on connected machines. Simple mode checks this computer only. The **omp** section has a **Check online** switch of its own, also off by default. With it on, omp contacts [every service it has a login for](usage.md#omp), from this computer only.
