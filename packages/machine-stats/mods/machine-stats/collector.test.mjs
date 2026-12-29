@@ -960,6 +960,29 @@ test("hiding this computer stops its reads while remote machines still read", as
     assert.equal(c.h.shared[STATS_KEY]?.machines?.[""], undefined, "no figures for this computer");
     assert.equal(c.h.shared[STATS_KEY]?.machines?.box?.cpu, 10, "the remote machine still reads");
     assert.equal(c.calls.some((x) => x.on === null), false, "no local commands");
+    const panel = texts(c.view.render(c.cx));
+    assert.ok(panel.includes("box"));
+    assert.ok(!panel.includes("This computer"));
+    assert.ok(!panel.includes("reading stats…"));
+  } finally {
+    await c.stop();
+  }
+});
+
+test("only the standalone panel explains how to show hidden machines", async () => {
+  const c = await start(() => ok(LINUX), ["box"], { [SHOWN_KEY]: { "": false, box: false } });
+  try {
+    const panel = () => texts(c.view.render(c.cx)).join(" ");
+    assert.match(panel(), /All machines are hidden.*command palette/);
+    c.h.props = { headless: true };
+    assert.equal(panel(), "");
+    c.h.props = {};
+    c.h.shared[SHOWN_KEY] = { "": false };
+    assert.equal(panel(), "Waiting for machine stats…");
+    c.h.machines[0].layout = "unavailable";
+    assert.equal(panel(), "No selected machines online");
+    c.h.shared[SHOWN_KEY] = {};
+    assert.match(panel(), /This computer.*reading stats…/);
   } finally {
     await c.stop();
   }

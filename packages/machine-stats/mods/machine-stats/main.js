@@ -278,11 +278,19 @@ export default class MachineStats extends View {
     const t = theme();
     const value = shared(STATS_KEY);
     const hidden = namesHidden();
-    const connected = new Set(machines().map((m) => m.name).filter(Boolean));
+    const list = machines();
+    const connected = new Set(list.map((m) => m.name).filter(Boolean));
     const keys = ["", ...Object.keys(value?.machines ?? {}).filter((k) => k && connected.has(k) && currentStats(value, k)).sort()]
       .filter(statsShown);
+    const panel = v_flex().id("machine-stats").size_full().overflow_y_scrollbar().bg(t.chrome);
+    if (!keys.length) {
+      const shown = list.filter((m) => m.name && statsShown(m.name));
+      const message = !shown.length ? "All machines are hidden. Open “Machine Stats: choose machines…” in the command palette."
+        : shown.some((m) => m.layout !== "unavailable") ? "Waiting for machine stats…" : "No selected machines online";
+      return panel.child(div().p(8).text_size(12).text_color(t.dim).child(message));
+    }
     const labels = machineLabels([...connected], hidden);
-    return v_flex().id("machine-stats").size_full().overflow_y_scrollbar().bg(t.chrome).py(4).gap(2).children(
+    return panel.py(4).gap(2).children(
       keys.map((k) => v_flex().flex_none()
         .child(h_flex().h(22).px(8).gap(7).items_center().text_size(11).text_color(t.dim)
           .child(svg(`mods/workspace-chrome/${k ? "server" : "monitor"}.svg`).size(13).flex_none())
