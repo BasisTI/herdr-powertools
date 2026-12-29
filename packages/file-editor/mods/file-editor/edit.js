@@ -441,8 +441,11 @@ function lineEnd(text, starts, line) {
   return next === undefined ? text.length : next - (text[next - 2] === "\r" ? 2 : 1);
 }
 
-export function findRows(text, starts, columns, tab) {
+// A trial at the editor's width can stop as soon as the list needs a scrollbar.
+export function findRows(text, starts, columns, tab, limit = Infinity) {
   if (!columns) return starts;
+  let spare = limit - starts.length;
+  if (spare < 0) return null;
   const rows = [], flags = {};
   let measured = 0;
   for (let i = 0; i < starts.length; i++) {
@@ -473,6 +476,7 @@ export function findRows(text, starts, columns, tab) {
       const space = text.slice(at, next).lastIndexOf(" ");
       at = text[next] === " " ? next + 1 : space > 0 ? at + space + 1 : next;
       if (at >= end) break;
+      if (--spare < 0) return null;
       rows.push(at);
     }
   }

@@ -1865,14 +1865,24 @@ export default class FileEditor extends View {
     const gap = FOLD_WIDTH + NUMBER_GAP;
     s.numberGap = gap / zoom;
     s.gutter = s.numberGap + digits * f.cell;
-    // Subtract fixed insets in window pixels before rounding to whole cells.
-    // An unwrapped row ends at its match: keep it clear of the scrollbar, where a press is not a click.
-    const margin = d.wrap ? RIGHT_MARGIN : SCROLLBAR_WIDTH;
-    s.capacity = Math.max(1, Math.floor((f.width * zoom - gap - margin) / (f.cell * zoom)) - digits);
-    const columns = d.wrap ? s.capacity : 0;
+    // Keep the editor's margin when all the rows fit. Once the list scrolls,
+    // the last column must clear the scrollbar's wider pointer area.
+    const capacity = margin => Math.max(1, Math.floor((f.width * zoom - gap - margin) / (f.cell * zoom)) - digits);
+    s.capacity = capacity(SCROLLBAR_WIDTH);
+    let columns = d.wrap ? s.capacity : 0;
+    const wide = capacity(RIGHT_MARGIN);
+    let fitted;
+    if (d.wrap && wide > columns) {
+      const visible = f.height ? Math.floor(f.height / rowHeight(zoom, textSize())) : Infinity;
+      if (s.fit?.columns !== wide || s.fit.visible !== visible) {
+        s.fit = { columns: wide, visible, rows: edit.findRows(s.text, s.starts, wide, s.tab, visible) };
+      }
+      fitted = s.fit.rows;
+      if (fitted) columns = wide;
+    }
     if (s.columns !== columns) {
       s.columns = columns;
-      s.rows = edit.findRows(s.text, s.starts, columns, s.tab);
+      s.rows = fitted ?? edit.findRows(s.text, s.starts, columns, s.tab);
     }
     f.scroll ??= VirtualListScrollHandle.new();
     // Clip the active row outside the draw, even for a match far into a long line.

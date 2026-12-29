@@ -1502,6 +1502,47 @@ test("A match far into an unwrapped line is never under the scrollbar", () => {
   }
 });
 
+test("A wrapped match stays clickable beside the scrollbar, even on a single long line", () => {
+  for (const [zoom, cell, width, count] of [[1, 6, 532, 79], [1, 8, 538, 59], [1.25, 8, 664, 59], [2, 6, 1030, 79]]) {
+    for (const tail of ["\n" + "b\n".repeat(100), "b".repeat(300)]) {
+      const text = "a".repeat(count) + "X" + tail;
+      const { editor, d, f, draw, fire, nodes } = findView(text, "X", { settings: () => ({ zoom }) });
+      d.wrap = true;
+      Object.assign(f, { width: width / zoom, height: 50, cell });
+      editor.search(true);
+      draw();
+      const { activeRow, activeRange: row, gutter } = f.source;
+      const height = nodes.get("fe-source-1-" + activeRow).props.h * zoom;
+      const x = (gutter + (row.a - row.start + 0.5) * cell) * zoom;
+      const point = { local_position: { x, y: (activeRow + 0.5) * height } };
+      const body = "fe-source-1-body";
+      d.state.set_selected_range({ start: 0, end: 0 });
+      assert.equal(fire(body, "press-left", point).stopped, 1, "match at " + x);
+      fire(body, "on_mouse_up", point);
+      assert.deepEqual({ ...d.state.selected_range() }, { start: count, end: count + 1 });
+      assert.equal(fire(body, "press-left", { local_position: { x: width - 15, y: 10 } }).stopped, 0);
+      editor.closeFind();
+    }
+  }
+});
+
+test("Find restores the editor's wrap width when the scrollbar disappears", () => {
+  const { editor, d, f, draw, fire } = findView("a".repeat(59) + "Xmore", "X", { settings: () => ({ zoom: 1 }) });
+  d.wrap = true;
+  Object.assign(f, { width: 538, height: 30, cell: 8 });
+  editor.search(true);
+  draw();
+  assert.equal(f.source.activeRow, 1);
+  const resize = height => fire("fe-source-1-body", "on_size_change", { width: 538, height });
+  resize(42); // Two rows fit exactly at the editor's width.
+  assert.equal(f.source.activeRow, 0);
+  assert.equal(f.source.columns, 60);
+  resize(41);
+  assert.equal(f.source.activeRow, 1);
+  assert.equal(f.source.columns, 59);
+  editor.closeFind();
+});
+
 test("Find leaves Windows line endings out of its rows and keeps the source offsets", () => {
   const text = "abcde\r\n\r\nhit", starts = [0, 7, 9];
   assert.deepEqual(edit.findRows(text, starts, 5, 2), [0, 7, 9]);
