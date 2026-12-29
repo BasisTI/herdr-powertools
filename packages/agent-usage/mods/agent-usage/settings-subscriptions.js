@@ -198,7 +198,9 @@ export function subscriptionSettings(view, t, cx) {
     const actions = [], failed = [];
     const enabled = agentOn(shared, a.id);
     let detail = !enabled ? "To read this agent, turn it on in Collection." : a.limit;
-    if (online) {
+    if (a.id === "claude" && view.helpers?.claudeOnline === false) {
+      detail += "\nUpdate Agent Usage to check Claude limits online.";
+    } else if (online) {
       const { key, name } = online;
       const allowed = shared(key) === true;
       if (enabled && a.id === "claude") detail = "The statusline provides limits offline. Check online for Fable and a weekly limit if you have no statusline.";
@@ -225,7 +227,7 @@ export function subscriptionSettings(view, t, cx) {
     if (incoming.has(a.id)) detail += "\n" + combined(a.id);
     actions.push(visibility(a.id));
     subs.child(row(t, online?.name ?? a.name, detail, controls(actions), a.id, failed));
-    if (a.id === "claude") for (const { id } of prefs.claudeSources) {
+    if (a.id === "claude" && view.helpers?.claudeOnline !== false) for (const { id } of prefs.claudeSources) {
       if (id !== "claude") subs.child(row(t, name(id), "Separate weekly limit from Claude Code.", controls([visibility(id)]), id));
     }
   }

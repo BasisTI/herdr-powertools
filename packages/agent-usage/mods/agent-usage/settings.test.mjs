@@ -174,6 +174,8 @@ test("an installed settings panel receives every dashboard destination, older or
   dashboard.hasSettings = await dashboard.settingsInstalled();
   dashboard.openSettings();
   assert.equal(opened.pop().props.role, "settings");
+  registryText = registry.MISTRAL_QUOTA_NETWORK;
+  assert.equal(await dashboard.settingsInstalled(), false);
   registryText = readFileSync(moduleOf("usage-agents"), "utf8");
   dashboard.hasSettings = await dashboard.settingsInstalled();
   assert.equal(dashboard.hasSettings, true);

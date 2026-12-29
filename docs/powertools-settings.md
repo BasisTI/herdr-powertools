@@ -20,7 +20,7 @@ These choices follow you across layouts. On the first use of the updated Power T
 
 **Quick Actions** lets you choose where agents save new scripts and how long a new background job can run. **Reset** restores the default script directory. **−** and **+** change the timeout by 5 minutes, or by 1 minute below 5, and save it at once. The initial timeout is 30 minutes. The gear in the Quick Actions picker opens this section directly. [Quick Actions](quick-actions.md)
 
-**Agent Usage** appears when that mod is installed. Click **Settings…** in Agent Usage to open this section directly. If Power Tools Settings is missing or too old to show Mistral Vibe, Agent Usage opens the same tabs in a standalone dialog. If only Power Tools Settings is up to date, it prompts you to update Agent Usage for Mistral Vibe.
+**Agent Usage** appears when that mod is installed. Click **Settings…** in Agent Usage to open this section directly. If Power Tools Settings is missing or too old to support Claude or Mistral Vibe online checks, Agent Usage opens the same tabs in a standalone dialog. When Agent Usage is too old for either check, Settings asks you to update it. You can still use Claude’s statusline and **Show** switch.
 
 | Tab | What to do here |
 |---|---|
