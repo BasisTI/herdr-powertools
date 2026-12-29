@@ -230,6 +230,7 @@ All in `keys.json`. A feature's page says what each key does; this is what to co
 | Quick Actions | the section `mod:quick-actions`, and `alt-q` from `global` |
 | Spotify Mini | The `spotify-mini` actions in `global` (Ctrl+Cmd with M, P, arrows or L) |
 | Hide Names | `cmd-shift-h` from `global` |
+| Machine Stats | `ctrl-shift-m` from `global` to choose machines |
 | Usage | `cmd-shift-u` from `global` |
 | Jumping to an agent | `cmd-alt-p` for the next one needing attention and `cmd-alt-1` to `cmd-alt-9` from `global` |
 

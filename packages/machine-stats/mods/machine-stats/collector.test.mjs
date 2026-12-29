@@ -16,7 +16,7 @@ const ELEMENT = `const el = (eid) => {
         if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
         else if (k === "children") kids.push(...a[0]);
         else if (k === "when" && a[0]) a[1](self);
-        else if (k !== "when") _t[k] = a[0];
+        else if (k !== "when" && k !== "tab_stop") _t[k] = a[0];
         return self;
       };
     } });
@@ -24,6 +24,7 @@ const ELEMENT = `const el = (eid) => {
   };`;
 const STUBS = {
   herdr: `const h = () => globalThis.__herdr;
+    export const keys = () => [];
     export const machines = () => h().machines;
     export const shared = (k) => h().shared[k];
     export const setShared = (k, v) => { h().writes += 1; if (v == null) delete h().shared[k]; else h().shared[k] = v; };
@@ -42,6 +43,7 @@ const STUBS = {
     export const div = el, svg = el;`,
   "gpui-base": `${ELEMENT}
     export const v_flex = el, h_flex = el, Popover = { new: el }, Button = { new: el }, Checkbox = { new: el };
+    export const Input = {}, Radio = {}, Textarea = {};
     export const ScrollHandle = { new: () => ({ scroll_to_item() {}, offset: () => ({ x: 0, y: 0 }), content_size: () => ({ width: 0, height: 0 }), viewport_size: () => ({ width: 0, height: 0 }) }) };`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
@@ -62,7 +64,13 @@ const texts = (node) => (typeof node === "string" ? [node]
   : node == null || node === false ? []
     : Array.isArray(node.kids) ? node.kids.flatMap(texts) : []);
 const boxes = (tree) => nodes(tree).filter((n) => n.eid?.startsWith("stats-machine-"));
-const boxRow = () => boxes(chooseMachines({})).find((r) => r.eid === "stats-machine-m:box");
+function chooserRows() {
+  const host = globalThis.__herdr, before = host.props;
+  host.props = { overlay: "o1" };
+  try { return boxes(chooseMachines("o1")); }
+  finally { host.props = before; }
+}
+const boxRow = () => chooserRows().find((r) => r.eid === "stats-machine-m:box");
 
 const LINUX = "os=linux\ncpu=10\nram=20\ndisk=30\n";
 const flush = () => new Promise((r) => setImmediate(r));
@@ -1014,7 +1022,7 @@ test("the panel and chooser use the same collision-free labels while names are h
     writes: 0,
     options: {},
   };
-  const rows = boxes(chooseMachines({}));
+  const rows = chooserRows();
   const chooser = rows.map((r) => r.accessibility_label);
   assert.deepEqual(chooser, ["This computer", "bastion", "bastion 2", "bastion 3", "bastion 4"]);
   assert.equal(rows[1].checked, false, "the hidden machine stays listed in the chooser");
@@ -1039,7 +1047,7 @@ test("a stale published key doesn't renumber the panel's labels away from the ch
     writes: 0,
     options: {},
   };
-  const rows = boxes(chooseMachines({}));
+  const rows = chooserRows();
   const chooser = rows.map((r) => r.accessibility_label);
   assert.deepEqual(chooser, ["This computer", "bastion"]);
 

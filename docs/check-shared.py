@@ -14,7 +14,7 @@ USAGE_PANEL = (
 
 # The builders of the controls. The first mod holds the source.
 CONTROLS = ("database-explorer", "agent-usage", "back-and-forward", "file-editor", "file-explorer", "git-diff", "git-panel",
-            "go-to", "go-to-file", "issues", "mark-agents-unread", "powertools-settings", "project-search", "quick-actions",
+            "go-to", "go-to-file", "issues", "machine-stats", "mark-agents-unread", "powertools-settings", "project-search", "quick-actions",
             "spaces-sidebar", "spotify-mini")
 
 COPIES = {

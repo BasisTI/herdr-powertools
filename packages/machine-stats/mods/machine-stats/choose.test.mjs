@@ -18,6 +18,7 @@ const ELEMENT = `const el = (eid) => {
       if (k === "child" || k === "trigger" || k === "content") kids.push(a[0]);
       else if (k === "children") kids.push(...a[0]);
       else if (k === "when" && a[0]) a[1](self);
+      else if (k === "tab_stop") _t.tabStop = a[0];
       else if (k !== "when") _t[k] = a[0];
       return self;
     };
@@ -26,13 +27,18 @@ const ELEMENT = `const el = (eid) => {
 };`;
 const STUBS = {
   herdr: `const h = () => globalThis.__herdr;
+    export const keys = () => [];
     export const machines = () => h().machines;
     export const shared = (k) => h().shared[k];
     export const setShared = (k, v) => { h().shared[k] = v; h().writes = (h().writes ?? 0) + 1; };
-    export const closeOverlay = () => {};
+    export const closeOverlay = (id) => { h().closed = id; };
+    export const props = () => ({ overlay: "o1" });
+    export const window = () => ({});
+    export const checking = () => false;
     export const theme = () => ({});`,
   "gpui-kit": `${ELEMENT} export const div = el, svg = el; export class View {}`,
-  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el, Popover = { new: el }, Button = { new: el }, Checkbox = { new: el };`,
+  "gpui-base": `${ELEMENT} export const v_flex = el, h_flex = el, Popover = { new: el }, Button = { new: el }, Checkbox = { new: el };
+    export const Input = {}, Radio = {}, Textarea = {};`,
 };
 const hooks = `const STUBS = ${JSON.stringify(STUBS)};
 export async function resolve(spec, ctx, next) {
@@ -51,6 +57,21 @@ const boxes = (tree) => nodes(tree).filter((n) => n.eid?.startsWith("stats-machi
 const text = (node) => (typeof node === "string" ? node
   : node == null || node === false ? ""
     : Array.isArray(node.kids) ? node.kids.map(text).join("") : "");
+
+test("Esc closes the chooser and offline machines can be hidden", () => {
+  globalThis.__herdr = { machines: [{ name: "box", layout: "unavailable" }], shared: {} };
+  const tree = chooseMachines("o1");
+  const close = nodes(tree).find(n => n.eid === "esc");
+  assert.equal(close.tabStop, true);
+  assert.equal(close.accessibility_label, "Close");
+  let draws = 0;
+  const cx = { notify() { draws++; } };
+  boxes(tree)[1].on_change(false, cx);
+  assert.equal(draws, 1);
+  assert.equal(globalThis.__herdr.shared[SHOWN_KEY].box, false);
+  close.on_click({}, cx);
+  assert.equal(globalThis.__herdr.closed, "o1");
+});
 
 test("the chooser masks remote names while names are hidden, and still writes the real keys", () => {
   globalThis.__herdr = {
@@ -216,8 +237,8 @@ test("ten rows are capped at five and scroll, and the keyboard reaches the last"
     "rows keep their height and overflow the list");
   assert.equal(boxes(tree).length, total, "every machine is in the list, including the last");
   assert.equal(scroll.inView(total - 1), false, "the last row starts out of view");
-  assert.equal(boxes(tree)[0].tab_stop, true);
-  assert.equal(boxes(tree)[total - 1].tab_stop, false);
+  assert.equal(boxes(tree)[0].tabStop, true);
+  assert.equal(boxes(tree)[total - 1].tabStop, false);
   assert.ok(boxes(tree)[0].calls.includes("track_focus"), "the active row tracks the keyboard handle");
 
   const cx = { notify() {}, stop_propagation() {} };
@@ -241,9 +262,9 @@ test("ten rows are capped at five and scroll, and the keyboard reaches the last"
 
   const after = boxes(chooseMachines({}, state));
   assert.equal(after.at(-1).eid, "stats-machine-m:" + names.at(-1));
-  assert.equal(after.at(-1).tab_stop, true, "the last machine is the keyboard stop");
+  assert.equal(after.at(-1).tabStop, true, "the last machine is the keyboard stop");
   assert.ok(after.at(-1).calls.includes("track_focus"), "and takes the keyboard handle");
-  assert.ok(after.slice(0, -1).every((r) => r.tab_stop === false && !r.calls.includes("track_focus")),
+  assert.ok(after.slice(0, -1).every((r) => r.tabStop === false && !r.calls.includes("track_focus")),
     "only the active row is a tab stop and tracks focus");
   assert.equal(typeof after.at(-1).on_change, "function", "and a click ticks the last machine");
 

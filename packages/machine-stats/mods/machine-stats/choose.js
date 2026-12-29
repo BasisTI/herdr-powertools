@@ -4,15 +4,14 @@
 // reads it in tick(), so a hidden machine loses its figures and is no longer polled, and any mod
 // drawing from shared "machine-stats" stops showing its row without being edited. Toggling also
 // notifies the collector at once, so hiding a machine takes effect before the next tick.
-import { div, svg } from "gpui-kit";
-import { Button, Checkbox, h_flex, v_flex } from "gpui-base";
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, machines, setShared, shared, theme } from "herdr";
+import { checkbox, esc } from "./controls.js";
 import * as alias from "./alias.js";
 import { STATS_KEY } from "./stats-row.js";
 
 export const SHOWN_KEY = "powertools.stats.machines";
-const NONE = "#00000000";
-const CHECK = "mods/workspace-chrome/check.svg";
 const ROW_HEIGHT = 24;
 const ROW_GAP = 2;
 const MAX_ROWS = 5;
@@ -51,39 +50,6 @@ export function machineLabels(names, hidden) {
   return labels;
 }
 
-function esc(t, close) {
-  return Button.new("stats-choose-esc").accessibility_label("Close").tab_index(0).tab_stop(true)
-    .on_click(close)
-    .on_key_down((e, cx) => {
-      if (e.key === "enter" || e.key === "space") cx.stop_propagation();
-    })
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .flex_none().px(6).py(2).rounded(5).line_height(1.618)
-    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-    .border_1().border_color(NONE).focus((s) => s.border_color(t.accent))
-    .cursor_pointer().text_size(11).text_color(t.dim).child("Esc");
-}
-
-function row(t, { key, label, on, toggle, index, active, handle }) {
-  return Checkbox.new(key ? "stats-machine-m:" + key : "stats-machine-this-computer").accessibility_label(label)
-    .tab_index(0).tab_stop(active).checked(on)
-    .when(active && Boolean(handle), (el) => el.track_focus(handle))
-    .on_change((checked, cx) => toggle(key, checked, cx, index))
-    .on_key_down((e, cx) => {
-      if (e.key === "enter" || e.key === "space") cx.stop_propagation();
-    })
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .flex().flex_none().items_center().justify_start().h(ROW_HEIGHT).rounded(5)
-    .hover((s) => s.bg(t.hover))
-    .border_1().border_color(NONE).focus((s) => s.border_color(t.foreground))
-    .cursor_pointer()
-    .child(h_flex().h_full().min_w(0).px(4).gap(8).items_center()
-      .child(h_flex().size(16).flex_none().items_center().justify_center().rounded(4)
-        .border_1().border_color(on ? NONE : t.input)
-        .when(on, (el) => el.bg(t.accent).text_color(t.accent_foreground).child(svg(CHECK).size(12))))
-      .child(div().min_w(0).truncate().text_size(13).child(label)));
-}
-
 export function chooseMachines(overlay, state = {}) {
   const t = theme();
   const pref = shared(SHOWN_KEY) ?? {};
@@ -99,7 +65,7 @@ export function chooseMachines(overlay, state = {}) {
   };
   const at = clamp(state.at);
   state.at = at;
-  const toggle = (key, on, cx, index) => {
+  const toggle = (key, on, index) => {
     const prev = shared(SHOWN_KEY) ?? {};
     if ((prev[key] !== false) === on) return;
     const hasCollector = listeners.size > 0;
@@ -120,7 +86,6 @@ export function chooseMachines(overlay, state = {}) {
     }
     activate(index);
     for (const fn of listeners) fn(key, on);
-    cx.notify();
   };
   // The list scrolls once it is longer than five rows, so a dialog with many machines still fits
   // a small window at 200% zoom. The scrollbar stays visible while there is more to scroll.
@@ -152,9 +117,11 @@ export function chooseMachines(overlay, state = {}) {
       .overflow_y_scrollbar()
       .when(list.length > MAX_ROWS, (el) => el.mode("always").pr(SCROLL_LANE))
       .when(Boolean(state.scroll), (el) => el.track_scroll(state.scroll))
-      .children(list.map((k, i) =>
-        row(t, {
-          key: k, label: k ? labels.get(k) : "This computer",
-          on: pref[k] !== false, toggle, index: i, active: i === at, handle: state.handle,
-        }))));
+      .children(list.map((key, i) => {
+        const id = key ? "stats-machine-m:" + key : "stats-machine-this-computer";
+        const label = key ? labels.get(key) : "This computer";
+        return checkbox(t, id, label, pref[key] !== false, (_cx, on) => toggle(key, on, i))
+          .flex_none().tab_stop(i === at)
+          .when(i === at && Boolean(state.handle), (el) => el.track_focus(state.handle));
+      })));
 }
