@@ -100,7 +100,7 @@ export default class MachineStats extends View {
   }
 
   track(tasks, key) {
-    const token = {};
+    const token = { owner: this };
     tasks.set(key, token);
     return () => {
       if (tasks.get(key) === token) tasks.delete(key);
@@ -125,6 +125,13 @@ export default class MachineStats extends View {
 
   async close() {
     this.stop();
+    // Herdr can leave this copy's pending calls unresolved on close. Their
+    // finally blocks will never run. Other copies may still be collecting.
+    for (const tasks of [readTasks, extraTasks]) {
+      for (const [key, token] of tasks) {
+        if (token.owner === this) tasks.delete(key);
+      }
+    }
   }
 
   on() {

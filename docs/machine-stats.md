@@ -58,6 +58,8 @@ Press **Ctrl+Shift+M**, or open **Machine Stats: choose machines…** from the c
 
 Every 10 seconds, and only while Herdr is the active window. **Stats refresh** in **[Power Tools Settings](powertools-settings.md) → Features** makes it 30 or 60 seconds. Turn **Machine Stats** off there to remove the rows and stop the timer and all local and remote checks. Power Tools discards any readings still on the way. Turning it back on starts fresh.
 
+If you switch layouts during a read, Machine Stats starts a fresh read when you return to Power Tools. This also applies to the extra details on a Windows machine's card.
+
 Each machine is read on its own, so a slow one holds no other row back. A read that brought only some of CPU, RAM and disk shows `–` for the rest. A connected machine whose read fails keeps its last figures, dimmed, and is asked less often until it answers again (up to every 5 minutes). A machine that isn't connected has no row: its header already says so (asleep, for one). Hide Names applies: a failed read's message, which can name the machine, isn't shown.
 
 ## Limits

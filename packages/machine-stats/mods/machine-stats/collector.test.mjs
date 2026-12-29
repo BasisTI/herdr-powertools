@@ -770,6 +770,9 @@ test("another collector copy waits for a detect/read left running by the previou
     options.machine_stats = false;
     c.tick();
     assert.equal(c.timers.size, 0, "the first copy stops when the feature goes off");
+    const other = new MachineStats();
+    other.init({}, c.cx);
+    await other.close(); // Closing another copy must not release the first copy's read.
     options.machine_stats = true;
     b = new MachineStats();
     b.init({}, c.cx);
@@ -834,6 +837,36 @@ test("another collector copy doesn't repeat card extras left running by the prev
     await c.stop();
   }
 });
+
+for (const kind of ["typeperf", "extra"]) {
+  test(`switching layouts during ${kind} lets the new collector resume`, async () => {
+    const box = windowsBox();
+    box.hold(kind);
+    const name = "win-" + kind;
+    const old = await start(box.answer, [name]);
+    try {
+      await turns();
+      old.advance(1000); old.tick(); await turns();
+      assert.ok(asked(old, name).includes(kind));
+    } finally {
+      // Herdr never settles the pending call after the layout closes.
+      await old.stop();
+    }
+
+    const next = await start(windowsBox().answer, [name]);
+    const row = () => next.h.shared[STATS_KEY]?.machines?.[name];
+    try {
+      await next.settle();
+      assert.equal(Math.round(row()?.ram), 53, "fresh readings return");
+      next.advance(1000); next.tick(); await next.settle();
+      assert.ok(asked(next, name).includes("extra"), "the new collector asks for card details");
+      next.advance(10_000); next.tick(); await next.settle();
+      assert.match(row().more.cpuName, /i7-10700/);
+    } finally {
+      await next.stop();
+    }
+  });
+}
 
 test("hiding and showing during a slow detection waits for it before starting another", async () => {
   const box = windowsBox();
