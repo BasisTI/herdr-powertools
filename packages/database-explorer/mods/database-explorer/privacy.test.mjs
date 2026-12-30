@@ -1621,4 +1621,5 @@ test("an open suggestion menu keeps the validation error visible", () => {
   Object.assign(it.viewer.picker, { menu: {}, list: () => "suggestions" });
   it.draw();
   assert.equal(it.named("status").length, 1);
+  assert.ok(it.made.some((x) => x.has("text_color", "red") && x.has("child", "Invalid SQL")));
 });

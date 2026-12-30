@@ -77,9 +77,27 @@ export function context(sql, pos, engine, manual = false) {
   const schemaToken = owner && left.at(-3)?.word === "." && left.at(-4)?.name ? left.at(-4) : null;
   if (dot && !owner) return null;
   if (!manual && !prefix && !(owner && token.end === pos)) return null;
+  const stack = [];
+  let scopeStart = 0, scopeEnd = ts.length;
+  for (let i = 0; i < ts.length; i++) {
+    if (ts[i].word === "(") stack.push(i);
+    else if (ts[i].word === ")" && stack.length) {
+      const open = stack.pop();
+      if (ts[open].end <= pos && ts[i].start >= pos && open + 1 > scopeStart) {
+        scopeStart = open + 1;
+        scopeEnd = i;
+      }
+    }
+  }
+  for (const open of stack) {
+    if (ts[open].end <= pos && open + 1 > scopeStart) {
+      scopeStart = open + 1;
+      scopeEnd = ts.length;
+    }
+  }
   const refs = [];
   let from = false, depth = 0, inFrom = false;
-  for (let i = 0; i < ts.length; i++) {
+  for (let i = scopeStart; i < scopeEnd; i++) {
     const w = ts[i].word;
     if (w === "(") depth++;
     if (w === ")") depth = Math.max(0, depth - 1);
@@ -89,22 +107,22 @@ export function context(sql, pos, engine, manual = false) {
     if (!relations.has(w) && !(from && w === ",")) continue;
     from = true;
     let j = i + 1, schema;
-    if (!ts[j]?.name) continue;
-    if (ts[j + 1]?.word === ".") {
+    if (j >= scopeEnd || !ts[j]?.name) continue;
+    if (j + 1 < scopeEnd && ts[j + 1]?.word === ".") {
       schema = ts[j];
       j += 2;
     }
-    if (!ts[j]?.name) continue;
+    if (j >= scopeEnd || !ts[j]?.name) continue;
     const name = ts[j++];
-    if (ts[j]?.word === "AS") j++;
-    const alias = ts[j]?.name && !reserved.has(ts[j].word) ? ts[j] : null;
+    if (j < scopeEnd && ts[j]?.word === "AS") j++;
+    const alias = j < scopeEnd && ts[j]?.name && !reserved.has(ts[j].word) ? ts[j] : null;
     refs.push({ schema: schema && nameOf(schema), name: nameOf(name), alias: alias && nameOf(alias),
       schemaQuoted: schema?.quoted, nameQuoted: name.quoted, aliasQuoted: alias?.quoted });
   }
   const previous = left.at(owner ? -3 : -1)?.word;
   const table = relations.has(previous) || (previous === "," && inFrom);
   if (!manual && !owner && prefix.length < (table || refs.length ? 1 : 2)) return null;
-  return { engine, pos, prefix, owner, refs, table, schema: schemaToken && nameOf(schemaToken),
+  return { engine, pos, prefix, owner, refs, table, nested: scopeStart > 0, schema: schemaToken && nameOf(schemaToken),
     schemaQuoted: schemaToken?.quoted, ownerQuoted: ownerToken?.quoted,
     start: part?.start ?? pos, end: part?.end ?? pos, paren: sql[part?.end ?? pos] === "(" };
 }
@@ -112,6 +130,7 @@ export function context(sql, pos, engine, manual = false) {
 export const tableKey = (t) => JSON.stringify([t.schema, t.name]);
 
 function matchesName(engine, actual, name, quoted) {
+  if (engine === "sqlite") return same(actual, name);
   return quoted || engine === "postgres" ? actual === name : same(actual, name);
 }
 
@@ -122,7 +141,7 @@ export function sources(ctx, tables) {
   if (ctx.owner) {
     refs = ctx.schema ? [] : refs.filter((r) => matchesName(ctx.engine, r.alias ?? r.name, ctx.owner,
       ctx.ownerQuoted || (r.alias ? r.aliasQuoted : r.nameQuoted)));
-    if (!refs.length) refs = [{ name: ctx.owner, schema: ctx.schema,
+    if (!refs.length && (ctx.schema || !ctx.nested)) refs = [{ name: ctx.owner, schema: ctx.schema,
       nameQuoted: ctx.ownerQuoted, schemaQuoted: ctx.schemaQuoted }];
   }
   for (const r of refs) {
@@ -148,9 +167,12 @@ export function suggestions(ctx, tables = [], columns = new Map()) {
   if (!table) {
     for (const r of refs) {
       if (!owner && r.alias) add(r.alias, "Alias", r.name, q(r.alias));
+      const collides = !r.alias && r.schema && refs.some((o) => o !== r && same(o.alias ?? o.name, r.name));
       for (const [name, type] of columns.get(tableKey(r)) ?? []) {
-        const source = r.alias ?? r.name;
-        const qualifier = !owner && refs.length > 1 ? q(source) + "." : "";
+        const source = collides ? r.schema + "." + r.name : (r.alias ?? r.name);
+        const qualifier = !owner && refs.length > 1
+          ? (collides ? q(r.schema) + "." + q(r.name) : q(source)) + "."
+          : "";
         add(name, "Column", [type, source].filter(Boolean).join(" · "), qualifier + q(name));
       }
     }

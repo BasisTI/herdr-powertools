@@ -10,7 +10,8 @@ const fields = new Map([
   [tableKey(books), [["id", "integer"], ["title", "text"], ["First Name", "text"]]],
   [tableKey(authors), [["id", "integer"], ["author", "varchar"]]],
 ]);
-const at = (s, engine = "postgres", manual = false) => context(s.replace("|", ""), s.indexOf("|"), engine, manual);
+const strip = (s) => s.split("|").join("");
+const at = (s, engine = "postgres", manual = false) => context(strip(s), s.indexOf("|"), engine, manual);
 const list = (s, engine, manual) => suggestions(at(s, engine, manual), tables, fields);
 const inserts = (...args) => list(...args).map((r) => r.insert);
 
@@ -20,7 +21,7 @@ test("manual or typed completion with UTF-16 offsets and a suffix", () => {
   assert.ok(inserts("se|").includes("SELECT"));
   const sql = "SELECT '😀', b.ti|tle FROM books b";
   const { start, end } = at(sql);
-  assert.equal(sql.replace("|","").slice(start, end), "title");
+  assert.equal(strip(sql).slice(start, end), "title");
   assert.equal(list(sql)[0].detail, "text · b");
 });
 
@@ -144,4 +145,46 @@ test("a live waiter restarts an interrupted table or column load", async () => {
     if (action === "columns") assert.deepEqual(cache.columns.get(tableKey(books)), [["id", "integer"]]);
     else assert.deepEqual(cache.tables, [books]);
   }
+});
+
+test("catalog retains fetched metadata when reaching the page cap", async () => {
+  const cache = new Catalog({}, async ({ Page }) => ({
+    Rows: [["public", "t" + Page, "BASE TABLE"]],
+    More: true,
+  }));
+  await cache.fetch(at("SELECT * FROM t0|"), () => true);
+  assert.equal(cache.errors.size, 0);
+  assert.ok(cache.truncated.has("tables"));
+  assert.equal(cache.tables.length, 200);
+  assert.equal(cache.tables[0].name, "t0");
+});
+
+test("SQLite identifier matching stays case-insensitive even when quoted", () => {
+  const sqliteBook = { schema: "", name: "books", kind: "Table" };
+  const cols = new Map([[tableKey(sqliteBook), [["id", "INTEGER"], ["title", "TEXT"]]]]);
+  assert.deepEqual(sources(at('SELECT b.| FROM books AS "B"', "sqlite"), [sqliteBook]), [{ ...sqliteBook, alias: "B" }]);
+  assert.deepEqual(suggestions(at('SELECT b.ti| FROM books AS "B"', "sqlite"), [sqliteBook], cols).map((r) => r.insert), ['"title"']);
+});
+
+test("nested subqueries resolve inner aliases and do not guess unrelated tables", () => {
+  const z = { schema: "public", name: "z", kind: "Table" };
+  const catalog = [books, authors, z];
+  const cols = new Map([...fields, [tableKey(z), [["secret", "text"]]]]);
+  assert.deepEqual(suggestions(at("SELECT * FROM (SELECT b.ti| FROM books b) s"), catalog, cols).map((r) => r.insert), ['"title"']);
+  assert.deepEqual(sources(at("SELECT * FROM (SELECT z.| FROM books b) s"), catalog), []);
+  assert.deepEqual(sources(at("SELECT * FROM (SELECT public.z.| FROM books b) s"), catalog).map(tableKey), [tableKey(z)]);
+});
+
+test("preserve schema qualifier when unaliased table basenames collide", () => {
+  const archiveBooks = { schema: "archive", name: "books", kind: "Table" };
+  const catalog = [books, archiveBooks];
+  const cols = new Map([
+    [tableKey(books), [["id", "integer"]]],
+    [tableKey(archiveBooks), [["id", "integer"]]],
+  ]);
+  const sql = "SELECT id| FROM public.books JOIN archive.books ON public.books.id=archive.books.id";
+  assert.deepEqual(
+    suggestions(at(sql), catalog, cols).map((r) => r.insert),
+    ['"public"."books"."id"', '"archive"."books"."id"'],
+  );
 });

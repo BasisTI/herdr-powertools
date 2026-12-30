@@ -10,6 +10,7 @@ export class Catalog {
     this.columns = new Map();
     this.pending = new Map();
     this.errors = new Set();
+    this.truncated = new Set();
   }
 
   async pages(key, args, consume, live) {
@@ -24,11 +25,11 @@ export class Catalog {
         for (let Page = 0; live(); Page++) {
           const r = await this.request({ Conn: this.conn, ...args, Page });
           rows.push(...(r.Rows ?? []));
-          if (!r.More) {
+          if (!r.More || !r.Rows?.length || Page >= 199) {
+            if (r.More) this.truncated.add(key);
             consume(rows);
             return true;
           }
-          if (!r.Rows?.length || Page >= 199) throw Error("Catalog too large");
         }
       };
       const pending = load().catch(() => { this.errors.add(key); }).finally(() => this.pending.delete(key));
