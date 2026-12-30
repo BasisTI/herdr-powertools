@@ -89,9 +89,9 @@ In the panel the arrows go through the connections and the tables. Opening a tab
 | Cmd+Enter in the SQL editor | Run, as the button. `cmd-enter` in the section `mod:database-explorer > Input` |
 | Tab, Shift+Tab | Go to the next or previous button or field of the panel or the pane that has the keyboard, also to the pane's tabs and the query history. In the SQL editor, Tab indents |
 | Enter or Space on a button or a tab of the pane | Press it, or show the tab |
-| Up, Down in the panel | Go to the next connection or table, and to **Previous tables** and **More tables** |
-| Enter in the panel | Open or fold a connection, open a table, or turn the page |
-| Right, Left in the panel | Open or fold a connection. Left on a table goes to its connection |
+| Up, Down in the panel | Move through connections, schemas, groups, tables, views, and paging rows |
+| Enter in the panel | Open or fold a connection, schema, or group; open a table or view; or turn the page |
+| Right, Left in the panel | Right opens a closed connection, schema, or group. Left folds an open connection, schema, or group. Left on a table, view, or paging row goes to its connection |
 | Enter in the filter field | Apply the filter |
 | Enter in the server form | Connect or Save |
 | Arrows on the grid | Move the highlighted cell. Up from a table's first row goes to the column headings |

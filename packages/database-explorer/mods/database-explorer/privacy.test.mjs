@@ -1635,3 +1635,47 @@ test("the arrows and Enter work in the query history, and Enter goes on into the
   assert.equal(it.named("past-keys").length, 0);
   assert.ok(it.named("message")[0].has("child", "No query has run on this connection yet"));
 });
+
+test("cancelling a search invalidates the pending filter debounce", async () => {
+  const it = panelList(), { panel } = it;
+  const conn = { Engine: "postgres", Database: "shop" };
+  let text = "";
+  it.saved[0] = conn;
+  Object.assign(panel, {
+    active: conn,
+    listing: tree.rootPage(""),
+    search: { value: () => text, set_value: (v) => { text = v; } },
+  });
+  const timers = [], tasks = [];
+  const cx = {
+    notify() {},
+    spawn(fn) {
+      tasks.push(fn({
+        notify() {},
+        sleep: () => new Promise((resolve) => timers.push(resolve)),
+      }));
+    },
+  };
+  let calls = 0;
+  const realConnect = panel.connect.bind(panel);
+  panel.connect = (c, ctx) => { calls++; return realConnect(c, ctx); };
+  panel.fetchPage = (node, page, ctx) => {
+    if (panel.search.value().trim() !== (node.filter ?? "")) return panel.connect(panel.active, ctx);
+    panel.stop();
+    panel.wanted = node.filter ?? "";
+    panel.task = {};
+  };
+  panel.search.set_value("ord");
+  panel.refilter(cx);
+  panel.fetchPage(panel.listing, 1, cx);
+  assert.equal(calls, 1);
+  panel.stop(true);
+  timers.shift()();
+  await tasks.shift();
+  assert.equal(calls, 1);
+  panel.search.set_value("inv");
+  panel.refilter(cx);
+  timers.shift()();
+  await tasks.shift();
+  assert.equal(calls, 2);
+});

@@ -396,7 +396,8 @@ export default class Explorer extends View {
   }
 
   // Stops waiting for tables. What is listed stays.
-  stop() {
+  stop(user = false) {
+    if (user) this.typing = null;
     cancel(this.task);
     this.task = null;
     this.wanted = this.listing?.filter ?? null;
@@ -702,7 +703,7 @@ export default class Explorer extends View {
         }),
       )
       .child(div().flex_1());
-    if (this.task) tools.child(working("", () => this.stop()).id("loading").tooltip("Loading tables…"));
+    if (this.task) tools.child(working("", () => this.stop(true)).id("loading").tooltip("Loading tables…"));
     out.push(tools);
     const dim = this.task ? 0.5 : 1;
     if (!this.listing) {
