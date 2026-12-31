@@ -12,6 +12,8 @@ const relations = new Set(words("FROM JOIN UPDATE INTO"));
 const reserved = new Set([...keywords, ...words("TABLE VIEW INDEX USER PRIMARY KEY DEFAULT COLLATE WINDOW NATURAL FOR FETCH LOCK")]);
 const upper = (s) => s?.toUpperCase();
 const same = (a, b) => upper(a) === upper(b);
+const asciiFold = (s) => s?.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const sameAscii = (a, b) => asciiFold(a) === asciiFold(b);
 const id = /^[\p{L}_][\p{L}\p{N}_$]*$/u;
 
 function quote(name, engine) {
@@ -62,6 +64,41 @@ function tokens(sql, pos, engine) {
   return out;
 }
 
+function scanScope(ts, start, end, pos, nameOf) {
+  const refs = [];
+  let from = false, depth = 0, inFrom = false;
+  for (let i = start; i < end; i++) {
+    const w = ts[i].word;
+    if (w === "(") depth++;
+    if (w === ")") depth = Math.max(0, depth - 1);
+    if (depth) continue;
+    if (["UNION", "INTERSECT", "EXCEPT"].includes(w)) {
+      if (ts[i].start >= pos) break;
+      refs.length = 0;
+      from = false;
+      if (ts[i].end <= pos) inFrom = false;
+      continue;
+    }
+    if (["WHERE","GROUP","ORDER","SET","VALUES","LIMIT","HAVING","RETURNING"].includes(w)) from = false;
+    if (ts[i].end <= pos) inFrom = from;
+    if (!relations.has(w) && !(from && w === ",")) continue;
+    from = true;
+    let j = i + 1, schema;
+    if (j >= end || !ts[j]?.name) continue;
+    if (j + 1 < end && ts[j + 1]?.word === ".") {
+      schema = ts[j];
+      j += 2;
+    }
+    if (j >= end || !ts[j]?.name) continue;
+    const name = ts[j++];
+    if (j < end && ts[j]?.word === "AS") j++;
+    const alias = j < end && ts[j]?.name && !reserved.has(ts[j].word) ? ts[j] : null;
+    refs.push({ schema: schema && nameOf(schema), name: nameOf(name), alias: alias && nameOf(alias),
+      schemaQuoted: schema?.quoted, nameQuoted: name.quoted, aliasQuoted: alias?.quoted });
+  }
+  return { refs, inFrom };
+}
+
 export function context(sql, pos, engine, manual = false) {
   const ts = tokens(sql, pos, engine);
   if (!ts) return null;
@@ -78,51 +115,27 @@ export function context(sql, pos, engine, manual = false) {
   if (dot && !owner) return null;
   if (!manual && !prefix && !(owner && token.end === pos)) return null;
   const stack = [];
-  let scopeStart = 0, scopeEnd = ts.length;
+  const subqueries = [];
+  const isQuery = (i) => ["SELECT", "WITH"].includes(ts[i]?.word);
   for (let i = 0; i < ts.length; i++) {
     if (ts[i].word === "(") stack.push(i);
     else if (ts[i].word === ")" && stack.length) {
       const open = stack.pop();
-      if (ts[open].end <= pos && ts[i].start >= pos && open + 1 > scopeStart) {
-        scopeStart = open + 1;
-        scopeEnd = i;
-      }
+      if (ts[open].end <= pos && ts[i].start >= pos && isQuery(open + 1)) subqueries.push([open + 1, i]);
     }
   }
   for (const open of stack) {
-    if (ts[open].end <= pos && open + 1 > scopeStart) {
-      scopeStart = open + 1;
-      scopeEnd = ts.length;
-    }
+    if (ts[open].end <= pos && isQuery(open + 1)) subqueries.push([open + 1, ts.length]);
   }
-  const refs = [];
-  let from = false, depth = 0, inFrom = false;
-  for (let i = scopeStart; i < scopeEnd; i++) {
-    const w = ts[i].word;
-    if (w === "(") depth++;
-    if (w === ")") depth = Math.max(0, depth - 1);
-    if (depth) continue;
-    if (["WHERE","GROUP","ORDER","SET","VALUES","LIMIT","HAVING","RETURNING"].includes(w)) from = false;
-    if (ts[i].end <= pos) inFrom = from;
-    if (!relations.has(w) && !(from && w === ",")) continue;
-    from = true;
-    let j = i + 1, schema;
-    if (j >= scopeEnd || !ts[j]?.name) continue;
-    if (j + 1 < scopeEnd && ts[j + 1]?.word === ".") {
-      schema = ts[j];
-      j += 2;
-    }
-    if (j >= scopeEnd || !ts[j]?.name) continue;
-    const name = ts[j++];
-    if (j < scopeEnd && ts[j]?.word === "AS") j++;
-    const alias = j < scopeEnd && ts[j]?.name && !reserved.has(ts[j].word) ? ts[j] : null;
-    refs.push({ schema: schema && nameOf(schema), name: nameOf(name), alias: alias && nameOf(alias),
-      schemaQuoted: schema?.quoted, nameQuoted: name.quoted, aliasQuoted: alias?.quoted });
-  }
+  subqueries.sort((a, b) => b[0] - a[0]);
+  const scopes = [...subqueries, [0, ts.length]];
+  const { refs, inFrom } = scanScope(ts, scopes[0][0], scopes[0][1], pos, nameOf);
+  const outerRefs = scopes.slice(1).map(([s, e]) => scanScope(ts, s, e, pos, nameOf).refs);
   const previous = left.at(owner ? -3 : -1)?.word;
   const table = relations.has(previous) || (previous === "," && inFrom);
   if (!manual && !owner && prefix.length < (table || refs.length ? 1 : 2)) return null;
-  return { engine, pos, prefix, owner, refs, table, nested: scopeStart > 0, schema: schemaToken && nameOf(schemaToken),
+  return { engine, pos, prefix, owner, refs, outerRefs, table, nested: subqueries.length > 0,
+    schema: schemaToken && nameOf(schemaToken),
     schemaQuoted: schemaToken?.quoted, ownerQuoted: ownerToken?.quoted,
     start: part?.start ?? pos, end: part?.end ?? pos, paren: sql[part?.end ?? pos] === "(" };
 }
@@ -130,7 +143,7 @@ export function context(sql, pos, engine, manual = false) {
 export const tableKey = (t) => JSON.stringify([t.schema, t.name]);
 
 function matchesName(engine, actual, name, quoted) {
-  if (engine === "sqlite") return same(actual, name);
+  if (engine === "sqlite") return sameAscii(actual, name);
   return quoted || engine === "postgres" ? actual === name : same(actual, name);
 }
 
@@ -139,8 +152,15 @@ export function sources(ctx, tables) {
   const matches = [];
   let refs = ctx.refs;
   if (ctx.owner) {
-    refs = ctx.schema ? [] : refs.filter((r) => matchesName(ctx.engine, r.alias ?? r.name, ctx.owner,
+    const matchOwner = (list) => list.filter((r) => matchesName(ctx.engine, r.alias ?? r.name, ctx.owner,
       ctx.ownerQuoted || (r.alias ? r.aliasQuoted : r.nameQuoted)));
+    refs = ctx.schema ? [] : matchOwner(refs);
+    if (!refs.length && !ctx.schema) {
+      for (const outer of ctx.outerRefs ?? []) {
+        refs = matchOwner(outer);
+        if (refs.length) break;
+      }
+    }
     if (!refs.length && (ctx.schema || !ctx.nested)) refs = [{ name: ctx.owner, schema: ctx.schema,
       nameQuoted: ctx.ownerQuoted, schemaQuoted: ctx.schemaQuoted }];
   }

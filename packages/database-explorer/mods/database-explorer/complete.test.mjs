@@ -188,3 +188,34 @@ test("preserve schema qualifier when unaliased table basenames collide", () => {
     ['"public"."books"."id"', '"archive"."books"."id"'],
   );
 });
+
+test("expression parentheses stay in the surrounding query scope", () => {
+  assert.deepEqual(inserts("SELECT COALESCE(b.ti|, '') FROM books b"), ['"title"']);
+  assert.deepEqual(inserts("SELECT * FROM books b WHERE (b.ti| = '')"), ['"title"']);
+});
+
+test("correlated subqueries see outer aliases while inner aliases shadow them", () => {
+  assert.deepEqual(inserts("SELECT * FROM books b WHERE EXISTS (SELECT b.ti| FROM library.authors a)"), ['"title"']);
+  assert.deepEqual(inserts("SELECT * FROM books b WHERE EXISTS (SELECT b.au| FROM library.authors b)"), ['"author"']);
+});
+
+test("set-operation branches do not leak references across UNION, INTERSECT or EXCEPT", () => {
+  for (const op of ["UNION", "INTERSECT", "EXCEPT"]) {
+    assert.deepEqual(sources(at(`SELECT ti| FROM books ${op} SELECT author FROM library.authors`), tables).map(tableKey), [tableKey(books)]);
+    assert.deepEqual(sources(at(`SELECT title FROM books ${op} SELECT ti| FROM library.authors`), tables).map(tableKey), [tableKey(authors)]);
+    assert.deepEqual(inserts(`SELECT title FROM books ${op} SELECT ti| FROM library.authors`), []);
+  }
+});
+
+test("SQLite identifier matching folds ASCII letters only", () => {
+  const upperA = { schema: "", name: "Ä", kind: "Table" };
+  const lowerA = { schema: "", name: "ä", kind: "Table" };
+  const cols = new Map([
+    [tableKey(upperA), [["upper_col", "TEXT"]]],
+    [tableKey(lowerA), [["lower_col", "TEXT"]]],
+  ]);
+  assert.deepEqual(
+    suggestions(at('SELECT b.| FROM "ä" b', "sqlite"), [upperA, lowerA], cols).map((r) => r.insert),
+    ['"lower_col"'],
+  );
+});
